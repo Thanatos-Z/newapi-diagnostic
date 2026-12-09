@@ -1,0 +1,18 @@
+name: newapi-diagnostic
+services:
+  gateway:
+    image: ${NEWAPI_DIAG_IMAGE:-newapi-diagnostic:v1.0.0-rc.52}
+    build:
+      context: .
+    pull_policy: never
+    ports:
+      - '127.0.0.1:13001:3000'
+    environment:
+      TZ: Asia/Shanghai
+      NEWAPI_DIAG_CHANNEL_ID: ${NEWAPI_DIAG_CHANNEL_ID:-0}
+    volumes:
+      - data:/data
+      - captures:/sse-captures
+volumes:
+  data:
+  captures:

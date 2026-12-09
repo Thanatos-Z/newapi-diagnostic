@@ -64,18 +64,12 @@ Compose 只绑定宿主机 `127.0.0.1:13001`，使用本地诊断镜像；可用
 
 ## 推到自己的 GitHub
 
-当前 `upstream` 是官方仓库，`origin` 还没有配置。两种做法：
+当前远程：
 
-- **GitHub Fork**：在 GitHub 上 fork 官方仓库，再把本地仓库指向你的 fork：`git remote add origin git@github.com:<账号>/<fork名>.git`。这样有正式的 fork 关系。
-- **自己的独立仓库**：新建一个空仓库（可以私有），同样添加为 `origin`。功能上等同于 fork，但不会出现在 GitHub 的 fork 网络里。
+- `origin`：私有仓库 `https://github.com/Thanatos-Z/newapi-diagnostic.git`
+- `upstream`：官方仓库 `https://github.com/QuantumNous/new-api.git`
 
-首次推送诊断分支：
-
-```sh
-git push -u origin diagnostic
-```
-
-以后官方更新仍在 `diagnostic` 上合并，完成后推送 `git push origin diagnostic`。`upstream` 保持官方地址，不向官方仓库推送。
+`diagnostic` 已推送并跟踪 `origin/diagnostic`。这是独立私有仓库，不是 GitHub fork 网络里的 fork，但功能上等同 fork。以后官方更新仍在 `diagnostic` 上合并，完成后推送 `git push origin diagnostic`；`upstream` 保持官方地址，不向官方仓库推送。
 
 ## 上游升级怎么合并
 

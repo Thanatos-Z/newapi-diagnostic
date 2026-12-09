@@ -62,6 +62,21 @@ Compose 只绑定宿主机 `127.0.0.1:13001`，使用本地诊断镜像；可用
 
 获得验证授权后，先静态核对链接、配置及改动；再在隔离端口、新卷和本地模拟 SSE 上游上，用无敏感内容的合成请求验证：关闭请求体时只有两段响应，开启后用可重读请求验证四段和转换差异；核对尝试序号、首个 SSE 与首段可见文本、停止与缺失字段；下载 `.capture.jsonl`，核对 `record`、请求体、逐事件行、`offset_us` 和缺失状态。另查非 Root／令牌不能读采集、非目标渠道不落盘、非 SSE 不生成四段记录，以及重建容器保留历史档但不恢复会话。模拟通过不等于生产或真实上游通过；真实上游调用与部署另需授权。
 
+## 推到自己的 GitHub
+
+当前 `upstream` 是官方仓库，`origin` 还没有配置。两种做法：
+
+- **GitHub Fork**：在 GitHub 上 fork 官方仓库，再把本地仓库指向你的 fork：`git remote add origin git@github.com:<账号>/<fork名>.git`。这样有正式的 fork 关系。
+- **自己的独立仓库**：新建一个空仓库（可以私有），同样添加为 `origin`。功能上等同于 fork，但不会出现在 GitHub 的 fork 网络里。
+
+首次推送诊断分支：
+
+```sh
+git push -u origin diagnostic
+```
+
+以后官方更新仍在 `diagnostic` 上合并，完成后推送 `git push origin diagnostic`。`upstream` 保持官方地址，不向官方仓库推送。
+
 ## 上游升级怎么合并
 
 本仓库直接在官方源码上维护诊断分支，不再维护脱离 Git 的 `source/` 快照。当前基线是官方 `v1.0.0-rc.52`，提交 `04dfcbb7128982d78b63a2ecb15f6d20c7305f44`。诊断改动与上游源码的差异，应以 `git diff upstream/main...diagnostic` 或对应发布标签为准。
@@ -73,7 +88,11 @@ Compose 只绑定宿主机 `127.0.0.1:13001`，使用本地诊断镜像；可用
    - 采集与流处理：`relay/common/outbound_capture.go`、`relay/common/outbound_events.go`、`relay/common/outbound_timing.go`、`relay/common/outbound_export.go`、`relay/common/outbound_tcp_linux.go`、`relay/common/outbound_tcp_other.go`、`relay/channel/api_request.go`、`relay/helper/common.go`、`relay/helper/stream_scanner.go`。
    - 上游连接与 TLS 密钥：`service/http_client.go`、`relay/common/outbound_keylog.go`。
    - 构建与前端：`Dockerfile` 的 `tcpdump` 安装、`web/src/features/system-settings/operations/` 的 `outbound-capture-section.tsx` 和 `section-registry.tsx`、`web/src/i18n/locales/` 的对应译文。
-4. 用合并后的源码重新构建镜像并记录标签，例如 `docker build -t newapi-diagnostic:v1.0.0-rc.53 .`。在隔离端口、新卷和本地模拟 SSE 上游上验证四段归档、时间线、JSONL 导出、密钥文件和停止/缺失状态；真实上游调用与部署另需授权。
+4. 合并后的第一步是重建镜像并记录新标签，例如：
+   ```sh
+   docker build -t newapi-diagnostic:v1.0.0-rc.53 .
+   ```
+   然后在隔离端口、新卷和本地模拟 SSE 上游上验证四段归档、时间线、JSONL 导出、密钥文件和停止/缺失状态；真实上游调用与部署另需授权。
 5. 切换前保留旧镜像、Compose 与可恢复的数据备份。若有数据迁移，回退可能需要恢复兼容备份，不能只换回镜像；验证、切换、生产部署各自按授权执行。
 
 官方 `README.md`、`AGENTS.md`、`CLAUDE.md`、许可证和署名保持上游原样；诊断使用说明只维护在本目录。

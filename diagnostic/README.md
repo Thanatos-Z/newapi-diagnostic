@@ -71,6 +71,24 @@ Compose 只绑定宿主机 `127.0.0.1:13001`，使用本地诊断镜像；可用
 
 `diagnostic` 已推送并跟踪 `origin/diagnostic`。这是独立私有仓库，不是 GitHub fork 网络里的 fork，但功能上等同 fork。以后官方更新仍在 `diagnostic` 上合并，完成后推送 `git push origin diagnostic`；`upstream` 保持官方地址，不向官方仓库推送。
 
+## 检查上游更新
+
+官方发布以 tag 为准。可以打开 [QuantumNous/new-api](https://github.com/QuantumNous/new-api) 点 `Watch` → `Custom` → 勾选 `Releases`；也可以在本地检查：
+
+```sh
+git fetch upstream --tags
+git tag --sort=-v:refname | head -5
+```
+
+`git fetch` 只更新本地的远程记录，不改工作区。看到比当前基线更新的 tag 后，先预览官方改动：
+
+```sh
+git log --oneline v1.0.0-rc.52..v1.0.0-rc.53
+git diff --stat v1.0.0-rc.52..v1.0.0-rc.53
+```
+
+确认后再按下一节把新 tag 合并到 `diagnostic`。日常跟随发布 tag，不直接把 `upstream/main` 覆盖到工作区。
+
 ## 上游升级怎么合并
 
 本仓库直接在官方源码上维护诊断分支，不再维护脱离 Git 的 `source/` 快照。当前基线是官方 `v1.0.0-rc.52`，提交 `04dfcbb7128982d78b63a2ecb15f6d20c7305f44`。诊断改动与上游源码的差异，应以 `git diff upstream/main...diagnostic` 或对应发布标签为准。

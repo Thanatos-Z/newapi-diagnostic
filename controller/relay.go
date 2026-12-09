@@ -89,6 +89,8 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 			return
 		}
 		defer ws.Close()
+	} else {
+		defer relaycommon.FinishRequestCapture(c)
 	}
 
 	var relayInfo *relaycommon.RelayInfo
@@ -228,6 +230,9 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 			break
 		}
 		c.Request.Body = io.NopCloser(bodyStorage)
+		if relayInfo.IsStream && ws == nil {
+			relaycommon.CaptureInbound(c, channel.Id, bodyStorage)
+		}
 
 		// The request plugins' reply checks read the answer this attempt
 		// writes; without a reply instance nothing changes.

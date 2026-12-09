@@ -1,6 +1,7 @@
 package channel
 
 import (
+	"crypto/tls"
 	"errors"
 	"fmt"
 	"io"
@@ -498,6 +499,12 @@ func DoWssRequest(a Adaptor, c *gin.Context, info *common.RelayInfo, requestBody
 	if info.ChannelSetting.TLSInsecureSkipVerify {
 		dialer.TLSClientConfig = common2.InsecureTLSConfig
 	}
+	if dialer.TLSClientConfig == nil {
+		dialer.TLSClientConfig = &tls.Config{}
+	} else {
+		dialer.TLSClientConfig = dialer.TLSClientConfig.Clone()
+	}
+	dialer.TLSClientConfig.KeyLogWriter = common.TLSKeyLogWriter()
 	targetConn, resp, err := dialer.DialContext(c.Request.Context(), fullRequestURL, targetHeader)
 	if err != nil {
 		statusCode := http.StatusInternalServerError
@@ -567,7 +574,12 @@ func doRequest(c *gin.Context, req *http.Request, info *common.RelayInfo) (*http
 	}
 
 	common2.SetContextKey(c, appconstant.ContextKeyUpstreamRequestOrigin, req.URL.Scheme+"://"+req.URL.Host)
+	req, timing := common.TraceOutbound(req, info, common.CaptureFromContext(c.Request.Context()))
+	if info.IsStream {
+		helper.SetDownstreamCapture(c)
+	}
 	resp, err := relayClient.Do(req)
+	timing.Headers(resp)
 	if err != nil {
 		// A url.Error quotes the request URL, whose query may carry a
 		// credential: log its operation, the host and the cause only.

@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
@@ -99,17 +100,22 @@ func (b *StreamWriteBudget) Deadline(now time.Time, n int) time.Time {
 // recorders) are silently ignored.
 type streamResponseWriter struct {
 	gin.ResponseWriter
-	budget StreamWriteBudget
+	budget  StreamWriteBudget
+	capture atomic.Pointer[relaycommon.RequestCapture]
 }
 
 func (w *streamResponseWriter) Write(p []byte) (int, error) {
 	_ = http.NewResponseController(w.ResponseWriter).SetWriteDeadline(w.budget.Deadline(time.Now(), len(p)))
-	return w.ResponseWriter.Write(p)
+	n, err := w.ResponseWriter.Write(p)
+	w.capture.Load().ObserveDownstream(n, err, p, "")
+	return n, err
 }
 
 func (w *streamResponseWriter) WriteString(s string) (int, error) {
 	_ = http.NewResponseController(w.ResponseWriter).SetWriteDeadline(w.budget.Deadline(time.Now(), len(s)))
-	return w.ResponseWriter.WriteString(s)
+	n, err := w.ResponseWriter.WriteString(s)
+	w.capture.Load().ObserveDownstream(n, err, nil, s)
+	return n, err
 }
 
 // Unwrap lets http.ResponseController reach the connection.
@@ -135,10 +141,14 @@ func StreamScannerHandler(c *gin.Context, resp *http.Response, info *relaycommon
 	ctx, cancel := context.WithCancel(context.Background())
 
 	streamingTimeout := time.Duration(constant.StreamingTimeout) * time.Second
+	body, finishCapture := relaycommon.CaptureOutboundSSE(resp)
+	if finishCapture != nil {
+		defer func() { finishCapture(info.StreamStatus) }()
+	}
 
 	var (
 		stopChan    = make(chan bool, 3) // 增加缓冲区避免阻塞
-		scanner     = NewStreamScanner(resp.Body)
+		scanner     = NewStreamScanner(body)
 		ticker      = time.NewTicker(streamingTimeout)
 		pingTicker  *time.Ticker
 		writeMutex  sync.Mutex     // Mutex to protect concurrent writes
@@ -274,6 +284,7 @@ func StreamScannerHandler(c *gin.Context, resp *http.Response, info *relaycommon
 	wg.Add(1)
 	common.RelayCtxGo(ctx, func() {
 		defer func() {
+			relaycommon.ObserveUpstreamScannerEnd(resp)
 			close(dataChan)
 			if r := recover(); r != nil {
 				logger.LogError(c, common.LogText("scanner goroutine panic: %v", r))
@@ -308,6 +319,7 @@ func StreamScannerHandler(c *gin.Context, resp *http.Response, info *relaycommon
 			}
 			if data != "[DONE]" {
 				info.SetFirstResponseTime()
+				relaycommon.ObserveOutboundSSE(resp, data)
 				info.ReceivedResponseCount++
 
 				select {

@@ -14,6 +14,7 @@ import (
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/logger"
+	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	"github.com/QuantumNous/new-api/relaykit/dto"
 	"github.com/QuantumNous/new-api/setting/system_setting"
 
@@ -126,6 +127,12 @@ func newRelayHTTPTransport() *http.Transport {
 	if common.TLSInsecureSkipVerify {
 		transport.TLSClientConfig = common.InsecureTLSConfig.Clone()
 	}
+	if transport.TLSClientConfig == nil {
+		transport.TLSClientConfig = &tls.Config{}
+	} else {
+		transport.TLSClientConfig = transport.TLSClientConfig.Clone()
+	}
+	transport.TLSClientConfig.KeyLogWriter = relaycommon.TLSKeyLogWriter()
 	return transport
 }
 
@@ -138,6 +145,19 @@ func newRelayHTTPClient(transport http.RoundTripper) *http.Client {
 		client.Timeout = time.Duration(common.RelayTimeout) * time.Second
 	}
 	return client
+}
+
+// CloseUpstreamIdleConnections makes the next request handshake again so a
+// started packet capture includes the TLS handshake and its key log.
+func CloseUpstreamIdleConnections() {
+	proxyClients.mutex.Lock()
+	defer proxyClients.mutex.Unlock()
+	if httpClient != nil {
+		httpClient.CloseIdleConnections()
+	}
+	for _, client := range proxyClients.clients {
+		client.CloseIdleConnections()
+	}
 }
 
 func clientCacheKey(proxyCacheKey string, policy HTTPTransportPolicy) string {
@@ -335,6 +355,7 @@ func newTransportFactory(proxyURL *url.URL, tlsConfig *tls.Config) (func() *http
 		}
 		if tlsConfig != nil {
 			transport.TLSClientConfig = tlsConfig.Clone()
+			transport.TLSClientConfig.KeyLogWriter = relaycommon.TLSKeyLogWriter()
 		}
 		return transport
 	}, nil

@@ -10,6 +10,7 @@ import (
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/logger"
+	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	"github.com/QuantumNous/new-api/relaykit/dto"
 	"github.com/QuantumNous/new-api/relaykit/types"
 
@@ -209,6 +210,20 @@ func SetEventStreamHeaders(c *gin.Context) {
 	c.Writer.Header().Set("Transfer-Encoding", "chunked")
 	c.Writer.Header().Set("X-Accel-Buffering", "no")
 	c.Writer = &streamResponseWriter{ResponseWriter: c.Writer}
+}
+
+func SetDownstreamCapture(c *gin.Context) {
+	for writer := http.ResponseWriter(c.Writer); writer != nil; {
+		if stream, ok := writer.(*streamResponseWriter); ok {
+			stream.capture.Store(relaycommon.CaptureFromContext(c.Request.Context()))
+			return
+		}
+		unwrapper, ok := writer.(interface{ Unwrap() http.ResponseWriter })
+		if !ok {
+			return
+		}
+		writer = unwrapper.Unwrap()
+	}
 }
 
 func ClaudeData(c *gin.Context, resp dto.ClaudeResponse) error {

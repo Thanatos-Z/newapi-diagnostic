@@ -244,6 +244,15 @@ func SetApiRouter(router *gin.Engine) {
 			customOAuthRoute.PUT("/:id", controller.UpdateCustomOAuthProvider)
 			customOAuthRoute.DELETE("/:id", controller.DeleteCustomOAuthProvider)
 		}
+		captureRoute := apiRouter.Group("/outbound-capture", middleware.RootAuth(), controller.RequireOutboundCaptureSession)
+		captureRoute.GET("", controller.GetOutboundCapture)
+		captureRoute.GET("/channels/:channel_id/peer", controller.GetOutboundCapturePeer)
+		captureRoute.PUT("", controller.SetOutboundCapture)
+		captureRoute.DELETE("", controller.StopOutboundCapture)
+		captureRoute.GET("/sessions/:session_id", controller.ListOutboundCaptureRecords)
+		captureRoute.DELETE("/sessions/:session_id", controller.DeleteOutboundCaptureSession)
+		captureRoute.GET("/sessions/:session_id/:record_id", controller.ReadOutboundCapture)
+		captureRoute.GET("/sessions/:session_id/:record_id/export", controller.ExportOutboundCapture)
 		performanceRoute := apiRouter.Group("/performance")
 		performanceRoute.Use(middleware.RootAuth())
 		{

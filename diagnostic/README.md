@@ -2,7 +2,7 @@
 
 这是我们自己的 New API 诊断分支：在本地对照网关两侧的请求与流式响应，定位参数转换、首字延迟和断流。操作和升级看本页；Claude 的项目职责与维护边界见 [CLAUDE.md](CLAUDE.md)。
 
-本仓库是官方 New API 的独立 fork：`upstream` 指向官方仓库，`diagnostic` 分支在官方发布标签上保存我们的诊断改动；当前基线是官方标签 `v1.0.0-rc.52`（提交 `04dfcbb7128982d78b63a2ecb15f6d20c7305f44`；`VERSION` 为空，不能单独证明版本）。仓库根目录就是官方源码，不再有 `source/` 子目录。[compose.yaml](../compose.yaml) 是本地运行配置，不属于上游源码。当前本地运行镜像和 Compose 默认标签都是 `newapi-diagnostic:v1.0.0-rc.52`。完整采集版已在本地运行；验收范围见下文，未部署到香港生产。
+本仓库是官方 New API 的 GitHub 官方 fork：`upstream` 指向官方仓库，`diagnostic` 分支在官方发布标签上保存我们的诊断改动；当前基线是官方标签 `v1.0.0-rc.52`（提交 `04dfcbb7128982d78b63a2ecb15f6d20c7305f44`；`VERSION` 为空，不能单独证明版本）。仓库根目录就是官方源码，不再有 `source/` 子目录。[compose.yaml](../compose.yaml) 是本地运行配置，不属于上游源码。当前本地运行镜像和 Compose 默认标签都是 `newapi-diagnostic:v1.0.0-rc.52`。完整采集版已在本地运行；验收范围见下文，未部署到香港生产。
 
 ## 增加了什么
 
@@ -66,10 +66,10 @@ Compose 只绑定宿主机 `127.0.0.1:13001`，使用本地诊断镜像；可用
 
 当前远程：
 
-- `origin`：私有仓库 `https://github.com/Thanatos-Z/newapi-diagnostic.git`
+- `origin`：公开官方 fork `https://github.com/Thanatos-Z/newapi-diagnostic.git`（fork 自 `QuantumNous/new-api`）
 - `upstream`：官方仓库 `https://github.com/QuantumNous/new-api.git`
 
-`diagnostic` 已推送并跟踪 `origin/diagnostic`。这是独立私有仓库，不是 GitHub fork 网络里的 fork，但功能上等同 fork。以后官方更新仍在 `diagnostic` 上合并，完成后推送 `git push origin diagnostic`；`upstream` 保持官方地址，不向官方仓库推送。
+`diagnostic` 已推送并跟踪 `origin/diagnostic`，仓库默认分支保持 `main`。以后官方更新仍在 `diagnostic` 上合并，完成后推送 `git push origin diagnostic`；`upstream` 保持官方地址，不向官方仓库推送。
 
 ## 检查上游更新
 

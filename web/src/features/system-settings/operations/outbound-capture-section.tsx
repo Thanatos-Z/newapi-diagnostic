@@ -70,6 +70,8 @@ type CaptureTiming = {
   downstream_capture_failed?: boolean
   inbound_body_capture?: string
   outbound_body_capture?: string
+  inbound_headers_capture?: string
+  outbound_headers_capture?: string
   inbound_request_bytes?: number
   outbound_request_bytes?: number
 }
@@ -251,6 +253,7 @@ export function OutboundCaptureSection() {
   const [minutes, setMinutes] = useState('5')
   const [confirm, setConfirm] = useState(false)
   const [requestBodies, setRequestBodies] = useState(false)
+  const [requestHeaders, setRequestHeaders] = useState(false)
   const [packetCapture, setPacketCapture] = useState(false)
   const [peerOverride, setPacketPeer] = useState<string | null>(null)
   const [portOverride, setPacketPort] = useState<string | null>(null)
@@ -331,6 +334,7 @@ export function OutboundCaptureSection() {
               channel_id: Number(channel),
               minutes: Number(minutes),
               request_bodies: requestBodies,
+              request_headers: requestHeaders,
               packet_capture: packetCapture
                 ? { peer: packetPeer.trim(), port: Number(packetPort) }
                 : undefined,
@@ -347,6 +351,7 @@ export function OutboundCaptureSection() {
       )
       setConfirm(false)
       setRequestBodies(false)
+      setRequestHeaders(false)
       setPacketCapture(false)
     },
     onError: () => {
@@ -385,13 +390,15 @@ export function OutboundCaptureSection() {
   })
 
   const record = records.data?.find((item) => item.id === selectedRecord)
-  const [direction, setDirection] = useState<'upstream' | 'downstream' | 'inbound' | 'outbound' | 'events'>('upstream')
+  const [direction, setDirection] = useState<'upstream' | 'downstream' | 'inbound' | 'outbound' | 'inbound-headers' | 'outbound-headers' | 'events'>('upstream')
   const rawTitle = {
     events: t('SSE event timeline'),
     upstream: t('Raw upstream SSE'),
     downstream: t('View downstream SSE'),
     inbound: t('View inbound request body'),
     outbound: t('View outbound request body'),
+    'inbound-headers': t('View inbound request headers'),
+    'outbound-headers': t('View outbound request headers'),
   }[direction]
   const rawPath = `${captureURL}/sessions/${encodeURIComponent(sessionID ?? '')}/${encodeURIComponent(record?.id ?? '')}`
   const rawURL = `${rawPath}?direction=${direction}`
@@ -575,8 +582,15 @@ export function OutboundCaptureSection() {
 
   const downloadRaw = () => {
     if (!raw.isSuccess) return
-    const extension = direction === 'upstream' || direction === 'downstream' ? 'sse' : 'body'
-    void downloadCapture(rawURL, `${record?.id ?? 'capture'}.${direction}.${extension}`)
+    let filename = `${record?.id ?? 'capture'}.${direction}.body`
+    if (direction === 'upstream' || direction === 'downstream') {
+      filename = `${record?.id ?? 'capture'}.${direction}.sse`
+    } else if (direction === 'inbound-headers') {
+      filename = `${record?.id ?? 'capture'}.inbound.headers.json`
+    } else if (direction === 'outbound-headers') {
+      filename = `${record?.id ?? 'capture'}.outbound.headers.json`
+    }
+    void downloadCapture(rawURL, filename)
   }
 
   return (
@@ -736,6 +750,10 @@ export function OutboundCaptureSection() {
               <Label htmlFor={`${id}-request-bodies`}>{t('Save raw request bodies (credential-free tests only)')}</Label>
             </div>
             <div className='flex items-center gap-2'>
+              <Checkbox id={`${id}-request-headers`} checked={requestHeaders} onCheckedChange={setRequestHeaders} />
+              <Label htmlFor={`${id}-request-headers`}>{t('Save raw request headers (includes auth headers)')}</Label>
+            </div>
+            <div className='flex items-center gap-2'>
               <Checkbox
                 id={`${id}-packet-capture`}
                 checked={packetCapture}
@@ -803,9 +821,15 @@ export function OutboundCaptureSection() {
         open={confirm}
         onOpenChange={setConfirm}
         title={t('Start capture')}
-        desc={t(
-          'Upstream and downstream SSE will be stored on this host until manually deleted. Do not send credentials in request bodies or test content.'
-        )}
+        desc={
+          requestHeaders
+            ? t(
+                'Raw request headers including authorization credentials will be stored on this host until manually deleted. Keep captured files local only.'
+              )
+            : t(
+                'Upstream and downstream SSE will be stored on this host until manually deleted. Do not send credentials in request bodies or test content.'
+              )
+        }
         handleConfirm={() => change.mutate(true)}
         isLoading={change.isPending}
         disabled={!valid}
@@ -1105,6 +1129,8 @@ export function OutboundCaptureSection() {
                     ['downstream', t('View downstream SSE'), item.timings?.downstream_content_available],
                     ['inbound', t('View inbound request body'), item.timings?.inbound_body_capture === 'saved'],
                     ['outbound', t('View outbound request body'), item.timings?.outbound_body_capture === 'saved'],
+                    ['inbound-headers', t('View inbound request headers'), item.timings?.inbound_headers_capture === 'saved'],
+                    ['outbound-headers', t('View outbound request headers'), item.timings?.outbound_headers_capture === 'saved'],
                   ] as const).map(([kind, label, available]) => available && (
                     <Button key={kind} type='button' variant='outline' size='sm' onClick={() => { setDirection(kind); setSelectedRecord(item.id) }}>
                       {label}

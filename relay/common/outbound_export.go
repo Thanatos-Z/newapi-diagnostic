@@ -8,6 +8,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	base "github.com/QuantumNous/new-api/common"
 )
 
 // ExportOutboundCapture writes one readable JSONL file for a request: metadata,
@@ -55,6 +57,25 @@ func ExportOutboundCapture(w io.Writer, sessionID, recordID string) error {
 		"timings":     meta.Timings,
 	}); err != nil {
 		return err
+	}
+
+	for _, direction := range []string{"inbound", "outbound"} {
+		name := recordID + "." + direction + ".headers.json"
+		data, readErr := os.ReadFile(filepath.Join(dir, name))
+		line := map[string]any{"type": direction + "_headers", "file": name}
+		var payload captureHeadersPayload
+		if readErr != nil || base.Unmarshal(data, &payload) != nil {
+			line["state"] = "unavailable"
+		} else {
+			line["state"] = "saved"
+			line["method"] = payload.Method
+			line["url"] = payload.URL
+			line["host"] = payload.Host
+			line["headers"] = payload.Headers
+		}
+		if err := emit(line); err != nil {
+			return err
+		}
 	}
 
 	for _, direction := range []string{"inbound", "outbound"} {

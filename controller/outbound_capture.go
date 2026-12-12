@@ -89,10 +89,11 @@ func GetOutboundCapturePeer(c *gin.Context) {
 func SetOutboundCapture(c *gin.Context) {
 	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 1024)
 	var request struct {
-		ChannelID     int                                `json:"channel_id"`
-		Minutes       int                                `json:"minutes"`
-		RequestBodies bool                               `json:"request_bodies"`
-		PacketCapture *relaycommon.PacketCaptureSettings `json:"packet_capture"`
+		ChannelID      int                                `json:"channel_id"`
+		Minutes        int                                `json:"minutes"`
+		RequestBodies  bool                               `json:"request_bodies"`
+		RequestHeaders bool                               `json:"request_headers"`
+		PacketCapture  *relaycommon.PacketCaptureSettings `json:"packet_capture"`
 	}
 	if err := common.DecodeJson(c.Request.Body, &request); err != nil || request.ChannelID <= 0 ||
 		request.Minutes < 1 || request.Minutes > relaycommon.MaxOutboundCaptureMinutes() {
@@ -103,7 +104,7 @@ func SetOutboundCapture(c *gin.Context) {
 		c.Status(http.StatusNotFound)
 		return
 	}
-	if err := relaycommon.StartOutboundCapture(c.GetInt("id"), request.ChannelID, time.Duration(request.Minutes)*time.Minute, request.RequestBodies, request.PacketCapture); err != nil {
+	if err := relaycommon.StartOutboundCapture(c.GetInt("id"), request.ChannelID, time.Duration(request.Minutes)*time.Minute, request.RequestBodies, request.RequestHeaders, request.PacketCapture); err != nil {
 		common.ApiError(c, err)
 		return
 	}
@@ -202,6 +203,10 @@ func ReadOutboundCapture(c *gin.Context) {	sessionID, recordID := c.Param("sessi
 		name = recordID + ".downstream.sse"
 	case "inbound", "outbound":
 		name = recordID + "." + direction + ".body"
+	case "inbound-headers":
+		name = recordID + ".inbound.headers.json"
+	case "outbound-headers":
+		name = recordID + ".outbound.headers.json"
 	case "upstream-events", "downstream-events":
 		name = recordID + "." + direction + ".txt"
 	}

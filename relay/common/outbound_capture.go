@@ -67,11 +67,19 @@ func (r *RequestCapture) finishDownstream(handlerEnd time.Time) {
 	}
 }
 
+type captureHeadersPayload struct {
+	Method  string      `json:"method,omitempty"`
+	URL     string      `json:"url,omitempty"`
+	Host    string      `json:"host,omitempty"`
+	Headers http.Header `json:"headers"`
+}
+
 type RequestCapture struct {
 	session                                 *captureSession
 	recordID                                string
 	inboundBytes                            int64
 	inboundReader, outboundReader           func() (io.ReadCloser, error)
+	inboundHeaders, outboundHeaders         *captureHeadersPayload
 	gatewayEntry, routeReady, outboundStart time.Time
 	downstreamFile                          *os.File
 	downstreamEvents                        *captureEventIndex
@@ -96,6 +104,14 @@ func CaptureInbound(c *gin.Context, channelID int, storage base.BodyStorage) {
 		capture = &RequestCapture{session: session, inboundBytes: storage.Size(), gatewayEntry: entry, routeReady: time.Now()}
 		if session.meta.RequestBodies {
 			capture.inboundReader = storage.NewReader
+		}
+		if session.meta.RequestHeaders {
+			capture.inboundHeaders = &captureHeadersPayload{
+				Method:  c.Request.Method,
+				URL:     c.Request.URL.RequestURI(),
+				Host:    c.Request.Host,
+				Headers: c.Request.Header.Clone(),
+			}
 		}
 	}
 	previous := CaptureFromContext(c.Request.Context())
@@ -176,9 +192,10 @@ const (
 )
 
 type captureSessionMeta struct {
-	ID            string                 `json:"id"`
-	RequestBodies bool                   `json:"request_bodies,omitempty"`
-	PacketCapture *PacketCaptureSettings `json:"packet_capture,omitempty"`
+	ID             string                 `json:"id"`
+	RequestBodies  bool                   `json:"request_bodies,omitempty"`
+	RequestHeaders bool                   `json:"request_headers,omitempty"`
+	PacketCapture  *PacketCaptureSettings `json:"packet_capture,omitempty"`
 	Owner         int                    `json:"owner"`
 	ChannelID     int                    `json:"channel_id"`
 	StartedAt     time.Time              `json:"started_at"`
@@ -477,7 +494,7 @@ func expireActiveCaptureLocked(now time.Time) *captureSession {
 	return s
 }
 
-func StartOutboundCapture(owner, channel int, duration time.Duration, requestBodies bool, packets *PacketCaptureSettings) error {
+func StartOutboundCapture(owner, channel int, duration time.Duration, requestBodies, requestHeaders bool, packets *PacketCaptureSettings) error {
 	if channel <= 0 || duration <= 0 || duration > time.Duration(outboundCaptureMaxMinutes)*time.Minute {
 		return errors.New("invalid capture settings")
 	}
@@ -521,7 +538,7 @@ func StartOutboundCapture(owner, channel int, duration time.Duration, requestBod
 	}
 	meta := captureSessionMeta{
 		ID: id, Owner: owner, ChannelID: channel, StartedAt: now,
-		EndsAt: now.Add(duration), State: "active", RequestBodies: requestBodies, PacketCapture: packets,
+		EndsAt: now.Add(duration), State: "active", RequestBodies: requestBodies, RequestHeaders: requestHeaders, PacketCapture: packets,
 	}
 	if err := writeCaptureJSON(dir, captureSessionFile, meta); err != nil {
 		_ = os.Remove(dir)
@@ -747,6 +764,10 @@ func OpenOutboundCapture(sessionID, recordID, direction string) (*os.File, os.Fi
 		extension = ".downstream.events"
 	case "inbound", "outbound":
 		extension = "." + direction + ".body"
+	case "inbound-headers":
+		extension = ".inbound.headers.json"
+	case "outbound-headers":
+		extension = ".outbound.headers.json"
 	case "packets":
 		if recordID != "upstream" {
 			return nil, nil, os.ErrNotExist
@@ -880,6 +901,19 @@ func storeCaptureBody(session *captureSession, filename string, open func() (io.
 	return "saved"
 }
 
+func storeCaptureHeaders(session *captureSession, filename string, payload *captureHeadersPayload) string {
+	if payload == nil {
+		return "unavailable"
+	}
+	if captureInactiveReason(session) != "" {
+		return "stopped"
+	}
+	if err := writeCaptureJSON(session.dir, filename, payload); err != nil {
+		return "failed"
+	}
+	return "saved"
+}
+
 func CaptureOutboundSSE(resp *http.Response) (io.Reader, func(*StreamStatus)) {
 	if resp.Request == nil {
 		return resp.Body, nil
@@ -922,6 +956,18 @@ func CaptureOutboundSSE(resp *http.Response) (io.Reader, func(*StreamStatus)) {
 		captureState.Unlock()
 		if session.meta.RequestBodies {
 			t.request.outboundReader = resp.Request.GetBody
+		}
+		if session.meta.RequestHeaders {
+			outboundURL := ""
+			if resp.Request.URL != nil {
+				outboundURL = resp.Request.URL.String()
+			}
+			t.request.outboundHeaders = &captureHeadersPayload{
+				Method:  resp.Request.Method,
+				URL:     outboundURL,
+				Host:    resp.Request.Host,
+				Headers: resp.Request.Header.Clone(),
+			}
 		}
 		t.request.mu.Lock()
 		downstream, openErr := os.OpenFile(filepath.Join(session.dir, name+".downstream"), os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
@@ -985,6 +1031,10 @@ func (c *outboundCapture) finish(t *OutboundTiming, status *StreamStatus) {
 	if t.request != nil && c.session.meta.RequestBodies {
 		c.meta.Timings["inbound_body_capture"] = storeCaptureBody(c.session, c.meta.ID+".inbound.body", t.request.inboundReader)
 		c.meta.Timings["outbound_body_capture"] = storeCaptureBody(c.session, c.meta.ID+".outbound.body", t.request.outboundReader)
+	}
+	if t.request != nil && c.session.meta.RequestHeaders {
+		c.meta.Timings["inbound_headers_capture"] = storeCaptureHeaders(c.session, c.meta.ID+".inbound.headers.json", t.request.inboundHeaders)
+		c.meta.Timings["outbound_headers_capture"] = storeCaptureHeaders(c.session, c.meta.ID+".outbound.headers.json", t.request.outboundHeaders)
 	}
 	c.meta.Timings["upstream_event_capture"] = eventState
 	c.meta.Timings["capture_bytes"] = c.bytes

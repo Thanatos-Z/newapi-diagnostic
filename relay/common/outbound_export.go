@@ -94,6 +94,20 @@ func ExportOutboundCapture(w io.Writer, sessionID, recordID string) error {
 		}
 	}
 
+	if respName := recordID + ".response.body"; true {
+		if data, readErr := os.ReadFile(filepath.Join(dir, respName)); readErr == nil {
+			if err := emit(map[string]any{
+				"type":    "response_body",
+				"file":    respName,
+				"state":   "saved",
+				"bytes":   len(data),
+				"content": string(data),
+			}); err != nil {
+				return err
+			}
+		}
+	}
+
 	for _, side := range []struct {
 		name, stream, index string
 	}{

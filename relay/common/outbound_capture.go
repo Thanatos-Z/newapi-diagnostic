@@ -768,6 +768,8 @@ func OpenOutboundCapture(sessionID, recordID, direction string) (*os.File, os.Fi
 		extension = ".inbound.headers.json"
 	case "outbound-headers":
 		extension = ".outbound.headers.json"
+	case "response":
+		extension = ".response.body"
 	case "packets":
 		if recordID != "upstream" {
 			return nil, nil, os.ErrNotExist

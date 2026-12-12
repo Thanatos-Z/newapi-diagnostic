@@ -5,6 +5,7 @@ import (
 	"crypto/tls"
 	"errors"
 	"fmt"
+	"io"
 	"maps"
 	"mime"
 	"net"
@@ -12,6 +13,7 @@ import (
 	"net/http/httptrace"
 	"net/netip"
 	"os"
+	"path/filepath"
 	"strconv"
 	"sync"
 	"syscall"
@@ -30,6 +32,8 @@ type OutboundTiming struct {
 	dials                                      map[string]time.Time
 	capture                                    *captureSession
 	request                                    *RequestCapture
+	outboundReader                             func() (io.ReadCloser, error)
+	outboundHeaders                            *captureHeadersPayload
 }
 
 var timingChannel, _ = strconv.Atoi(os.Getenv("NEWAPI_DIAG_CHANNEL_ID"))
@@ -53,6 +57,23 @@ func TraceOutbound(req *http.Request, info *RelayInfo, requestCapture *RequestCa
 		"request_id": info.RequestId, "channel_id": info.ChannelId, "attempt": info.RetryIndex + 1,
 		"start_to_outbound_ms": now.Sub(info.StartTime).Milliseconds(),
 	}}
+	if capture != nil {
+		if capture.meta.RequestBodies {
+			t.outboundReader = req.GetBody
+		}
+		if capture.meta.RequestHeaders {
+			outboundURL := ""
+			if req.URL != nil {
+				outboundURL = req.URL.String()
+			}
+			t.outboundHeaders = &captureHeadersPayload{
+				Method:  req.Method,
+				URL:     outboundURL,
+				Host:    req.Host,
+				Headers: req.Header.Clone(),
+			}
+		}
+	}
 	if req.ContentLength >= 0 && (req.ContentLength > 0 || req.Body == nil || req.Body == http.NoBody) {
 		t.fields["outbound_request_bytes"] = req.ContentLength
 	}
@@ -181,7 +202,6 @@ func (t *OutboundTiming) Headers(resp *http.Response) {
 		return
 	}
 	t.mu.Lock()
-	defer t.mu.Unlock()
 	t.headers = time.Now()
 	if resp != nil {
 		t.fields["status"] = resp.StatusCode
@@ -211,39 +231,160 @@ func (t *OutboundTiming) Headers(resp *http.Response) {
 	}
 	t.print("headers")
 	if t.capture == nil || captureInactiveReason(t.capture) != "" {
+		t.mu.Unlock()
 		return
 	}
 	state := "completed"
-	if resp == nil {
+	if resp == nil || resp.StatusCode >= 400 {
 		state = "error"
 	} else {
 		media, _, _ := mime.ParseMediaType(resp.Header.Get("Content-Type"))
 		if media == "text/event-stream" {
+			t.mu.Unlock()
 			return
 		}
 	}
 	requestID, _ := t.fields["request_id"].(string)
 	attempt, _ := t.fields["attempt"].(int)
-	id := t.start.Format("20060102-150405.000000000") + "-" + sanitizeRequestID(requestID) + "-" + strconv.Itoa(attempt) + ".http"
 	finished := t.headers
 	fields := maps.Clone(t.fields)
+	t.mu.Unlock()
+
+	id := t.start.Format("20060102-150405.000000000") + "-" + sanitizeRequestID(requestID) + "-" + strconv.Itoa(attempt) + ".http"
 	fields["summary_only"] = true
+	var inboundReader func() (io.ReadCloser, error)
+	var inboundHeaders *captureHeadersPayload
 	if t.request != nil {
 		fields["inbound_request_bytes"] = t.request.inboundBytes
 		if !t.request.gatewayEntry.IsZero() {
 			fields["gateway_to_route_ready_ms"] = t.request.routeReady.Sub(t.request.gatewayEntry).Milliseconds()
 			fields["gateway_to_outbound_ms"] = t.start.Sub(t.request.gatewayEntry).Milliseconds()
 		}
+		inboundReader = t.request.inboundReader
+		inboundHeaders = t.request.inboundHeaders
+	}
+	if t.capture.meta.RequestBodies {
+		fields["inbound_body_capture"] = storeCaptureBody(t.capture, id+".inbound.body", inboundReader)
+		fields["outbound_body_capture"] = storeCaptureBody(t.capture, id+".outbound.body", t.outboundReader)
+	}
+	if t.capture.meta.RequestHeaders {
+		fields["inbound_headers_capture"] = storeCaptureHeaders(t.capture, id+".inbound.headers.json", inboundHeaders)
+		fields["outbound_headers_capture"] = storeCaptureHeaders(t.capture, id+".outbound.headers.json", t.outboundHeaders)
 	}
 	meta := captureRecordMeta{
 		ID: id, SessionID: t.capture.meta.ID, RequestID: requestID,
 		ChannelID: t.capture.meta.ChannelID, Attempt: attempt, StartedAt: t.start,
 		FinishedAt: &finished, State: state, Timings: fields,
 	}
+	if resp != nil && resp.Body != nil {
+		if wrapped := wrapHTTPResponseCapture(resp.Body, t.capture, meta); wrapped != nil {
+			resp.Body = wrapped
+		}
+	}
 	if err := writeCaptureJSON(t.capture.dir, id+".json", meta); err != nil {
+		t.mu.Lock()
 		t.fields["capture_failure"] = "metadata"
 		t.print("http_summary")
+		t.mu.Unlock()
 	}
+}
+
+type httpResponseCaptureReader struct {
+	source   io.ReadCloser
+	session  *captureSession
+	meta     captureRecordMeta
+	file     *os.File
+	mu       sync.Mutex
+	closed   bool
+	bytes    int64
+	writeErr error
+	stopped  bool
+}
+
+func wrapHTTPResponseCapture(body io.ReadCloser, session *captureSession, meta captureRecordMeta) io.ReadCloser {
+	captureState.Lock()
+	if captureState.session != session || !time.Now().Before(session.meta.EndsAt) {
+		captureState.Unlock()
+		return nil
+	}
+	if captureState.writers == nil {
+		captureState.writers = make(map[string]int)
+	}
+	captureState.writers[session.meta.ID]++
+	captureState.Unlock()
+
+	file, err := os.OpenFile(filepath.Join(session.dir, meta.ID+".response.body"), os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
+	if err != nil {
+		session.releaseWriter()
+		return nil
+	}
+	return &httpResponseCaptureReader{
+		source:  body,
+		session: session,
+		meta:    meta,
+		file:    file,
+	}
+}
+
+func (r *httpResponseCaptureReader) Read(p []byte) (int, error) {
+	n, err := r.source.Read(p)
+	if n > 0 {
+		r.mu.Lock()
+		if !r.closed && !r.stopped && r.writeErr == nil {
+			if captureInactiveReason(r.session) != "" {
+				r.stopped = true
+			} else {
+				written, wErr := r.file.Write(p[:n])
+				r.bytes += int64(written)
+				if wErr != nil {
+					r.writeErr = wErr
+				}
+			}
+		}
+		r.mu.Unlock()
+	}
+	if err == io.EOF {
+		r.finish()
+	}
+	return n, err
+}
+
+func (r *httpResponseCaptureReader) Close() error {
+	r.finish()
+	return r.source.Close()
+}
+
+func (r *httpResponseCaptureReader) finish() {
+	r.mu.Lock()
+	if r.closed {
+		r.mu.Unlock()
+		return
+	}
+	r.closed = true
+	closeErr := r.file.Close()
+	bytes := r.bytes
+	writeErr := r.writeErr
+	stopped := r.stopped
+	r.mu.Unlock()
+	defer r.session.releaseWriter()
+
+	captureResult := "saved"
+	switch {
+	case writeErr != nil || closeErr != nil:
+		captureResult = "failed"
+	case stopped:
+		captureResult = "stopped"
+	case bytes == 0:
+		captureResult = "empty"
+	}
+	r.meta.Bytes = bytes
+	now := time.Now()
+	r.meta.FinishedAt = &now
+	if r.meta.Timings == nil {
+		r.meta.Timings = map[string]any{}
+	}
+	r.meta.Timings["response_body_capture"] = captureResult
+	_ = writeCaptureJSON(r.session.dir, r.meta.ID+".json", r.meta)
 }
 
 func ObserveOutboundSSE(resp *http.Response, data string) {

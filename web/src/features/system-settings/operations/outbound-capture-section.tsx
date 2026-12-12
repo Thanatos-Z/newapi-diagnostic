@@ -72,6 +72,7 @@ type CaptureTiming = {
   outbound_body_capture?: string
   inbound_headers_capture?: string
   outbound_headers_capture?: string
+  response_body_capture?: string
   inbound_request_bytes?: number
   outbound_request_bytes?: number
 }
@@ -390,7 +391,7 @@ export function OutboundCaptureSection() {
   })
 
   const record = records.data?.find((item) => item.id === selectedRecord)
-  const [direction, setDirection] = useState<'upstream' | 'downstream' | 'inbound' | 'outbound' | 'inbound-headers' | 'outbound-headers' | 'events'>('upstream')
+  const [direction, setDirection] = useState<'upstream' | 'downstream' | 'inbound' | 'outbound' | 'inbound-headers' | 'outbound-headers' | 'response' | 'events'>('upstream')
   const rawTitle = {
     events: t('SSE event timeline'),
     upstream: t('Raw upstream SSE'),
@@ -399,6 +400,7 @@ export function OutboundCaptureSection() {
     outbound: t('View outbound request body'),
     'inbound-headers': t('View inbound request headers'),
     'outbound-headers': t('View outbound request headers'),
+    response: t('View upstream response body'),
   }[direction]
   const rawPath = `${captureURL}/sessions/${encodeURIComponent(sessionID ?? '')}/${encodeURIComponent(record?.id ?? '')}`
   const rawURL = `${rawPath}?direction=${direction}`
@@ -589,6 +591,8 @@ export function OutboundCaptureSection() {
       filename = `${record?.id ?? 'capture'}.inbound.headers.json`
     } else if (direction === 'outbound-headers') {
       filename = `${record?.id ?? 'capture'}.outbound.headers.json`
+    } else if (direction === 'response') {
+      filename = `${record?.id ?? 'capture'}.response.body`
     }
     void downloadCapture(rawURL, filename)
   }
@@ -1131,6 +1135,7 @@ export function OutboundCaptureSection() {
                     ['outbound', t('View outbound request body'), item.timings?.outbound_body_capture === 'saved'],
                     ['inbound-headers', t('View inbound request headers'), item.timings?.inbound_headers_capture === 'saved'],
                     ['outbound-headers', t('View outbound request headers'), item.timings?.outbound_headers_capture === 'saved'],
+                    ['response', t('View upstream response body'), item.timings?.response_body_capture === 'saved'],
                   ] as const).map(([kind, label, available]) => available && (
                     <Button key={kind} type='button' variant='outline' size='sm' onClick={() => { setDirection(kind); setSelectedRecord(item.id) }}>
                       {label}

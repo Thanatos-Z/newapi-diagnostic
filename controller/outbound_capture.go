@@ -207,6 +207,8 @@ func ReadOutboundCapture(c *gin.Context) {	sessionID, recordID := c.Param("sessi
 		name = recordID + ".inbound.headers.json"
 	case "outbound-headers":
 		name = recordID + ".outbound.headers.json"
+	case "response":
+		name = recordID + ".response.body"
 	case "upstream-events", "downstream-events":
 		name = recordID + "." + direction + ".txt"
 	}

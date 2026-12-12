@@ -15,7 +15,7 @@
 | 上游 → 网关 | 网关从上游 `text/event-stream` 响应体实际读取的字节，协议转换前 | `.sse` |
 | 网关 → 客户端 | 网关响应写入器接受的正文，协议转换后；不证明客户端收到 | `.downstream` |
 
-同一记录的 `.json` 保存状态和计时，`session.json` 保存会话信息。四段采集以进入上游 SSE 扫描器、命中目标渠道且会话仍有效为前提；鉴权失败、非流式响应、传输错误或未进入该扫描器的请求，不能期待有四段文件。请求体和请求头默认都不保存；只有在明确授权后才分别勾选请求体开关或请求头开关（含鉴权头）。请求体和请求头都在流结束收尾时尝试落盘；若状态是 `unsupported`、`unavailable`、`stopped` 或 `failed`，不能解释成空请求体或空请求头。响应正文即使在请求体开关关闭时也可能被保存。
+同一记录的 `.json` 保存状态和计时，`session.json` 保存会话信息。流式请求以进入上游 SSE 扫描器、命中目标渠道且会话仍有效为前提保存四段文件；已发往上游但返回非 SSE 响应（例如 4xx/5xx 报错、非流式 JSON）或传输失败的请求，会生成 `.http.json` 记录，按同样开关保存入站/出站请求头与请求体，并在收到上游响应时另存 `.response.body`。在发往上游前就被网关本地拦截的请求不会生成出站采集记录。请求体和请求头默认都不保存；只有在明确授权后才分别勾选请求体开关或请求头开关（含鉴权头）。若状态是 `unsupported`、`unavailable`、`stopped` 或 `failed`，不能解释成空请求体或空请求头。响应正文即使在请求体开关关闭时也可能被保存。
 
 勾选逐包采集后，会话目录还会保存 `upstream.pcap` 和 `upstream.tls.keys`。PCAP 只抓目标对端的 TCP，最多 4,096 个包、每包最多 4,096 字节；密钥文件由网关 TLS 客户端在采集期间新建立连接时写入，格式为标准 NSS key log。要读 HTTPS 正文，先在 Wireshark 的 TLS 首选项加载 `.tls.keys` 再打开对应 `.pcap`；没有 Wireshark 时不需要下载 PCAP，直接看 `.capture.jsonl`、SSE 原文或逐事件时间线即可。开始逐包采集时网关会关闭空闲上游连接，让下一条请求重新握手；会话开始前已建立或期间复用的连接没有这次握手的密钥，PCAP 里也不会有对应握手。PCAP 可能包含同一对端的其他流量；密钥能解密该会话中该对端的 TLS 流量，属于敏感数据，只留在本地，不写文档、Git 或外发材料。
 
@@ -24,6 +24,7 @@
 - `record`：请求 ID、渠道、尝试序号、状态和全部计时。
 - `inbound_headers` / `outbound_headers`：勾选请求头开关后保存请求方法、URL、Host 和全部请求头（含鉴权头）；未开启或没有保存时 `state=unavailable`。
 - `inbound_body` / `outbound_body`：`content` 是原样请求体；未开启或没有保存时 `state=unavailable`。
+- `response_body`：非 SSE 或上游报错响应（4xx/5xx、非流式 JSON）时保存的上游原始响应正文。
 - `upstream_event` / `downstream_event`：`seq`、`offset_us`（相对出站开始）、`kind`（`data`、`control` 或 `partial`）和 `content` 原始事件。
 - `state=raw`：只有原始流、没有事件索引；`capture_gap`、`read_failed` 或 `index_failed`：导出时发现记录不完整。
 

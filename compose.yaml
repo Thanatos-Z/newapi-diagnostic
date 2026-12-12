@@ -9,6 +9,7 @@ services:
       - '127.0.0.1:13001:3000'
     environment:
       TZ: Asia/Shanghai
+      ERROR_LOG_ENABLED: 'true'
       NEWAPI_DIAG_CHANNEL_ID: ${NEWAPI_DIAG_CHANNEL_ID:-0}
     volumes:
       - data:/data

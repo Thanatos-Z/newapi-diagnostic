@@ -399,25 +399,25 @@ func RecalculateTaskQuotaByTokens(ctx context.Context, task *model.Task, totalTo
 
 	// 获取用户和组的倍率信息
 	group := task.Group
-	if group == "" {
-		user, err := model.GetUserById(task.UserId, false)
-		if err == nil {
+	userGroup := group
+	var userGroupModelRatios map[string]map[string]float64
+	var userModelRatios map[string]float64
+	if user, err := model.GetUserById(task.UserId, false); err == nil {
+		if user.Group != "" {
+			userGroup = user.Group
+		}
+		if group == "" {
 			group = user.Group
 		}
+		setting := user.GetSetting()
+		userGroupModelRatios = setting.GroupModelRatios
+		userModelRatios = setting.ModelRatios
 	}
 	if group == "" {
 		return false
 	}
 
-	groupRatio := ratio_setting.GetGroupRatio(group)
-	userGroupRatio, hasUserGroupRatio := ratio_setting.GetGroupGroupRatio(group, group)
-
-	var finalGroupRatio float64
-	if hasUserGroupRatio {
-		finalGroupRatio = userGroupRatio
-	} else {
-		finalGroupRatio = groupRatio
-	}
+	finalGroupRatio, _, _ := ratio_setting.ResolveEffectiveGroupRatio(userGroupModelRatios, userModelRatios, userGroup, group, modelName)
 
 	// 计算 OtherRatios 乘积（视频折扣、时长等）
 	otherMultiplier := 1.0

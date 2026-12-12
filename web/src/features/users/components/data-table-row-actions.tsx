@@ -28,6 +28,7 @@ import {
   ShieldAlert,
   Link2,
   CreditCard,
+  SlidersHorizontal,
 } from 'lucide-react'
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
@@ -49,7 +50,9 @@ import {
 import type { AdminUserManageAction } from '@/features/auth/secure-verification'
 import { UserSubscriptionsDialog } from '@/features/subscriptions/components/dialogs/user-subscriptions-dialog'
 import { handleServerError } from '@/lib/handle-server-error'
+import { ROLE } from '@/lib/roles'
 import { AuthOperationError } from '@/lib/secure-verification'
+import { useAuthStore } from '@/stores/auth-store'
 
 import { manageUser, resetUserPasskey, resetUserTwoFA } from '../api'
 import {
@@ -77,6 +80,8 @@ interface DataTableRowActionsProps {
 export function DataTableRowActions({ row }: DataTableRowActionsProps) {
   const { t } = useTranslation()
   const user = row.original
+  const currentUser = useAuthStore((s) => s.auth.user)
+  const canConfigureOverrides = currentUser?.role === ROLE.SUPER_ADMIN
   const {
     setOpen,
     setCurrentRow,
@@ -92,6 +97,11 @@ export function DataTableRowActions({ row }: DataTableRowActionsProps) {
   const handleEdit = () => {
     setCurrentRow(user)
     setOpen('update')
+  }
+
+  const handleOpenOverrides = () => {
+    setCurrentRow(user)
+    setOpen('overrides')
   }
 
   const handleDelete = () => {
@@ -194,6 +204,24 @@ export function DataTableRowActions({ row }: DataTableRowActionsProps) {
 
   return (
     <div className='-ml-1.5 flex items-center gap-1'>
+      {canConfigureOverrides && (
+        <Tooltip>
+          <TooltipTrigger
+            render={
+              <Button
+                variant='ghost'
+                size='icon-sm'
+                onClick={handleOpenOverrides}
+                aria-label={t('Model ratios & channels')}
+              />
+            }
+          >
+            <SlidersHorizontal />
+          </TooltipTrigger>
+          <TooltipContent>{t('Model ratios & channels')}</TooltipContent>
+        </Tooltip>
+      )}
+
       <Tooltip>
         <TooltipTrigger
           render={

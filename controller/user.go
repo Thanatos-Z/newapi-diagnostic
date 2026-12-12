@@ -19,6 +19,7 @@ import (
 	"github.com/QuantumNous/new-api/service/authz"
 	"github.com/QuantumNous/new-api/setting"
 	"github.com/QuantumNous/new-api/setting/operation_setting"
+	"github.com/QuantumNous/new-api/setting/ratio_setting"
 
 	"github.com/QuantumNous/new-api/constant"
 
@@ -343,6 +344,9 @@ func GetAllUsers(c *gin.Context) {
 		common.ApiError(c, err)
 		return
 	}
+	if c.GetInt("role") != common.RoleRootUser {
+		stripRootOnlyUserSettings(users...)
+	}
 
 	pageInfo.SetTotal(int(total))
 	pageInfo.SetItems(users)
@@ -373,6 +377,9 @@ func SearchUsers(c *gin.Context) {
 		common.ApiError(c, err)
 		return
 	}
+	if c.GetInt("role") != common.RoleRootUser {
+		stripRootOnlyUserSettings(users...)
+	}
 
 	pageInfo.SetTotal(int(total))
 	pageInfo.SetItems(users)
@@ -382,6 +389,33 @@ func SearchUsers(c *gin.Context) {
 
 func canManageTargetRole(myRole int, targetRole int) bool {
 	return myRole == common.RoleRootUser || myRole > targetRole
+}
+
+func sanitizeRootOnlyUserSetting(user *model.User) string {
+	if user == nil || user.Setting == "" {
+		return ""
+	}
+	sanitized := user.GetSetting()
+	if len(sanitized.ModelRatios) == 0 && len(sanitized.GroupModelRatios) == 0 && len(sanitized.ChannelPriorities) == 0 {
+		return user.Setting
+	}
+	sanitized.ModelRatios = nil
+	sanitized.GroupModelRatios = nil
+	sanitized.ChannelPriorities = nil
+	settingBytes, err := common.Marshal(sanitized)
+	if err != nil {
+		return ""
+	}
+	return string(settingBytes)
+}
+
+func stripRootOnlyUserSettings(users ...*model.User) {
+	for _, user := range users {
+		if user == nil || user.Setting == "" {
+			continue
+		}
+		user.Setting = sanitizeRootOnlyUserSetting(user)
+	}
 }
 
 func GetUser(c *gin.Context) {
@@ -401,6 +435,9 @@ func GetUser(c *gin.Context) {
 		return
 	}
 	user.AdminPermissions = authz.Capabilities(user.Id, user.Role)
+	if myRole != common.RoleRootUser {
+		stripRootOnlyUserSettings(user)
+	}
 	c.JSON(http.StatusOK, gin.H{
 		"success": true,
 		"message": "",
@@ -518,7 +555,7 @@ func buildSelfUserData(user *model.User) map[string]any {
 		"aff_history_quota": user.AffHistoryQuota,
 		"inviter_id":        user.InviterId,
 		"linux_do_id":       user.LinuxDOId,
-		"setting":           user.Setting,
+		"setting":           sanitizeRootOnlyUserSetting(user),
 		"stripe_customer":   user.StripeCustomer,
 		"sidebar_modules":   userSetting.SidebarModules, // 正确提取sidebar_modules字段
 		"permissions":       permissions,
@@ -731,6 +768,198 @@ func UpdateUser(c *gin.Context) {
 		"message": "",
 	})
 	return
+}
+
+type UpdateUserModelRatiosRequest struct {
+	ModelRatios      map[string]float64            `json:"model_ratios,omitempty"`
+	GroupModelRatios map[string]map[string]float64 `json:"group_model_ratios,omitempty"`
+}
+
+// UpdateUserModelRatios updates per-user group/model ratio overrides (root only).
+func UpdateUserModelRatios(c *gin.Context) {
+	if c.GetInt("role") != common.RoleRootUser {
+		common.ApiErrorT(c, "No permission to perform this operation")
+		return
+	}
+	id, err := strconv.Atoi(c.Param("id"))
+	if err != nil || id <= 0 {
+		common.ApiErrorT(c, "Invalid parameters")
+		return
+	}
+	var req UpdateUserModelRatiosRequest
+	if err := common.DecodeJson(c.Request.Body, &req); err != nil {
+		common.ApiErrorT(c, "Invalid parameters")
+		return
+	}
+
+	cleanedGroups := make(map[string]map[string]float64)
+	for rawGroup, rawModels := range req.GroupModelRatios {
+		group := strings.TrimSpace(rawGroup)
+		if group == "" {
+			common.ApiErrorT(c, "Invalid parameters")
+			return
+		}
+		if len(rawModels) == 0 {
+			continue
+		}
+		inner := make(map[string]float64, len(rawModels))
+		for rawPattern, ratio := range rawModels {
+			pattern := strings.TrimSpace(rawPattern)
+			if pattern == "" {
+				common.ApiErrorT(c, "Model pattern cannot be empty")
+				return
+			}
+			inner[pattern] = ratio
+		}
+		cleanedGroups[group] = inner
+	}
+	// Backwards-compatible fallback when caller submits flat model_ratios only.
+	if len(cleanedGroups) == 0 && len(req.ModelRatios) > 0 {
+		inner := make(map[string]float64, len(req.ModelRatios))
+		for rawPattern, ratio := range req.ModelRatios {
+			pattern := strings.TrimSpace(rawPattern)
+			if pattern == "" {
+				common.ApiErrorT(c, "Model pattern cannot be empty")
+				return
+			}
+			inner[pattern] = ratio
+		}
+		cleanedGroups["*"] = inner
+	}
+	if err := ratio_setting.ValidateGroupModelRatioMap(cleanedGroups); err != nil {
+		common.ApiError(c, err)
+		return
+	}
+
+	user, err := model.GetUserById(id, false)
+	if err != nil {
+		common.ApiError(c, err)
+		return
+	}
+	settings := user.GetSetting()
+	settings.ModelRatios = nil
+	if len(cleanedGroups) == 0 {
+		settings.GroupModelRatios = nil
+	} else {
+		settings.GroupModelRatios = cleanedGroups
+	}
+	if err := model.UpdateUserSetting(user.Id, settings); err != nil {
+		common.ApiError(c, err)
+		return
+	}
+	if err := model.PublishUserAuthCache(user.Id); err != nil {
+		common.ApiError(c, err)
+		return
+	}
+	ruleCount := 0
+	for _, models := range cleanedGroups {
+		ruleCount += len(models)
+	}
+	recordManageAuditFor(c, user.Id, "user.update_model_ratios", map[string]any{
+		"username": user.Username,
+		"id":       user.Id,
+		"count":    ruleCount,
+	})
+	common.ApiSuccessT(c, "Settings updated", cleanedGroups)
+}
+
+type UpdateUserChannelPrioritiesRequest struct {
+	ChannelPriorities map[string]map[string]dto.UserChannelPriorityRule `json:"channel_priorities"`
+}
+
+// UpdateUserChannelPriorities updates per-user group/model channel priority rules (root only).
+func UpdateUserChannelPriorities(c *gin.Context) {
+	if c.GetInt("role") != common.RoleRootUser {
+		common.ApiErrorT(c, "No permission to perform this operation")
+		return
+	}
+	id, err := strconv.Atoi(c.Param("id"))
+	if err != nil || id <= 0 {
+		common.ApiErrorT(c, "Invalid parameters")
+		return
+	}
+	var req UpdateUserChannelPrioritiesRequest
+	if err := common.DecodeJson(c.Request.Body, &req); err != nil {
+		common.ApiErrorT(c, "Invalid parameters")
+		return
+	}
+
+	cleaned := make(map[string]map[string]dto.UserChannelPriorityRule)
+	for rawGroup, rawModels := range req.ChannelPriorities {
+		group := strings.TrimSpace(rawGroup)
+		if group == "" || group == "auto" {
+			common.ApiErrorT(c, "Invalid parameters")
+			return
+		}
+		if len(rawModels) == 0 {
+			continue
+		}
+		inner := make(map[string]dto.UserChannelPriorityRule, len(rawModels))
+		for rawPattern, rule := range rawModels {
+			pattern := strings.TrimSpace(rawPattern)
+			if pattern == "" {
+				common.ApiErrorT(c, "Model pattern cannot be empty")
+				return
+			}
+			seenIDs := make(map[int]struct{}, len(rule.ChannelIDs))
+			dedupedIDs := make([]int, 0, len(rule.ChannelIDs))
+			for _, chID := range rule.ChannelIDs {
+				if chID <= 0 {
+					common.ApiErrorT(c, "Invalid parameters")
+					return
+				}
+				if _, exists := seenIDs[chID]; exists {
+					continue
+				}
+				seenIDs[chID] = struct{}{}
+				dedupedIDs = append(dedupedIDs, chID)
+			}
+			if len(dedupedIDs) == 0 {
+				continue
+			}
+			inner[pattern] = dto.UserChannelPriorityRule{
+				ChannelIDs: dedupedIDs,
+				Strict:     rule.Strict,
+			}
+		}
+		if len(inner) > 0 {
+			cleaned[group] = inner
+		}
+	}
+	if err := ratio_setting.ValidateUserChannelPriorities(cleaned); err != nil {
+		common.ApiError(c, err)
+		return
+	}
+
+	user, err := model.GetUserById(id, false)
+	if err != nil {
+		common.ApiError(c, err)
+		return
+	}
+	settings := user.GetSetting()
+	if len(cleaned) == 0 {
+		settings.ChannelPriorities = nil
+	} else {
+		settings.ChannelPriorities = cleaned
+	}
+	if err := model.UpdateUserSetting(user.Id, settings); err != nil {
+		common.ApiError(c, err)
+		return
+	}
+	if err := model.PublishUserAuthCache(user.Id); err != nil {
+		common.ApiError(c, err)
+		return
+	}
+	ruleCount := 0
+	for _, models := range cleaned {
+		ruleCount += len(models)
+	}
+	recordManageAuditFor(c, user.Id, "user.update_channel_priorities", map[string]any{
+		"username": user.Username,
+		"id":       user.Id,
+		"count":    ruleCount,
+	})
+	common.ApiSuccessT(c, "Settings updated", cleaned)
 }
 
 func AdminClearUserBinding(c *gin.Context) {

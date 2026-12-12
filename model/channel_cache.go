@@ -154,6 +154,147 @@ func GetRandomSatisfiedChannel(
 		return nil, fmt.Errorf("database consistency error: channel #%d does not exist, please contact the administrator", channels[0])
 	}
 
+	return selectChannelByPriorityAndWeightLocked(group, model, channels, retry)
+}
+
+// GetRandomSatisfiedChannelWithPreferred selects a channel honoring an ordered
+// list of preferred channel IDs first. Disabled, wrong-group, wrong-model, or
+// filtered-out channels in preferredIDs are skipped automatically.
+// Already-attempted channel IDs are skipped when selecting the next preferred
+// channel so mid-retry channel disables cannot shift indices and skip healthy
+// preferred channels.
+// When all valid preferred channels have been attempted:
+//   - strict=true returns (nil, nil) when zero eligible preferred channels
+//     exist, or cycles within eligible preferred channels on retries
+//   - strict=false falls back to remaining group channels by normal
+//     priority/weight, or cycles within eligible preferred channels when no
+//     fallback channels exist
+func GetRandomSatisfiedChannelWithPreferred(
+	group string,
+	model string,
+	retry int,
+	filters []dto.ChannelFilter,
+	preferredIDs []int,
+	strict bool,
+	attemptedIDs ...int,
+) (*Channel, error) {
+	if retry < 0 {
+		retry = 0
+	}
+	if len(preferredIDs) == 0 {
+		return GetRandomSatisfiedChannel(group, model, retry, filters)
+	}
+	if !common.MemoryCacheEnabled {
+		return GetChannelWithPreferred(group, model, retry, filters, preferredIDs, strict, attemptedIDs...)
+	}
+
+	channelSyncLock.RLock()
+	defer channelSyncLock.RUnlock()
+
+	candidates, _ := filterCandidateIDs(group2model2channels[group][model], model, filters)
+	if len(candidates) == 0 {
+		normalizedModel := ratio_setting.RoutingMatchModelName(model)
+		candidates, _ = filterCandidateIDs(group2model2channels[group][normalizedModel], model, filters)
+	}
+	if len(candidates) == 0 {
+		return nil, nil
+	}
+
+	candidateSet := make(map[int]struct{}, len(candidates))
+	for _, id := range candidates {
+		candidateSet[id] = struct{}{}
+	}
+
+	orderedPreferred := make([]int, 0, len(preferredIDs))
+	preferredSet := make(map[int]struct{}, len(preferredIDs))
+	for _, id := range preferredIDs {
+		if _, ok := candidateSet[id]; !ok {
+			continue
+		}
+		if _, dup := preferredSet[id]; dup {
+			continue
+		}
+		preferredSet[id] = struct{}{}
+		orderedPreferred = append(orderedPreferred, id)
+	}
+
+	attemptedSet := make(map[int]struct{}, len(attemptedIDs))
+	for _, id := range attemptedIDs {
+		if id > 0 {
+			attemptedSet[id] = struct{}{}
+		}
+	}
+
+	if len(attemptedSet) > 0 {
+		for _, targetID := range orderedPreferred {
+			if _, tried := attemptedSet[targetID]; !tried {
+				if channel, ok := channelsIDM[targetID]; ok {
+					return channel, nil
+				}
+				return nil, fmt.Errorf("database consistency error: channel #%d does not exist, please contact the administrator", targetID)
+			}
+		}
+	} else if retry < len(orderedPreferred) {
+		targetID := orderedPreferred[retry]
+		if channel, ok := channelsIDM[targetID]; ok {
+			return channel, nil
+		}
+		return nil, fmt.Errorf("database consistency error: channel #%d does not exist, please contact the administrator", targetID)
+	}
+
+	if strict {
+		if len(orderedPreferred) == 0 {
+			return nil, nil
+		}
+		targetID := orderedPreferred[retry%len(orderedPreferred)]
+		if channel, ok := channelsIDM[targetID]; ok {
+			return channel, nil
+		}
+		return nil, fmt.Errorf("database consistency error: channel #%d does not exist, please contact the administrator", targetID)
+	}
+
+	fallbackCandidates := make([]int, 0, len(candidates))
+	for _, id := range candidates {
+		if _, used := preferredSet[id]; !used {
+			fallbackCandidates = append(fallbackCandidates, id)
+		}
+	}
+	if len(fallbackCandidates) == 0 {
+		if len(orderedPreferred) == 0 {
+			return nil, nil
+		}
+		targetID := orderedPreferred[retry%len(orderedPreferred)]
+		if channel, ok := channelsIDM[targetID]; ok {
+			return channel, nil
+		}
+		return nil, fmt.Errorf("database consistency error: channel #%d does not exist, please contact the administrator", targetID)
+	}
+	if len(fallbackCandidates) == 1 {
+		if channel, ok := channelsIDM[fallbackCandidates[0]]; ok {
+			return channel, nil
+		}
+		return nil, fmt.Errorf("database consistency error: channel #%d does not exist, please contact the administrator", fallbackCandidates[0])
+	}
+
+	triedPreferredCount := len(orderedPreferred)
+	if len(attemptedSet) > 0 {
+		seenPreferred := make(map[int]struct{}, len(preferredIDs))
+		triedPreferredCount = 0
+		for _, id := range preferredIDs {
+			if _, dup := seenPreferred[id]; dup {
+				continue
+			}
+			seenPreferred[id] = struct{}{}
+			if _, tried := attemptedSet[id]; tried {
+				triedPreferredCount++
+			}
+		}
+	}
+
+	return selectChannelByPriorityAndWeightLocked(group, model, fallbackCandidates, max(retry-triedPreferredCount, 0))
+}
+
+func selectChannelByPriorityAndWeightLocked(group, model string, channels []int, retry int) (*Channel, error) {
 	uniquePriorities := make(map[int]bool)
 	for _, channelId := range channels {
 		if channel, ok := channelsIDM[channelId]; ok {

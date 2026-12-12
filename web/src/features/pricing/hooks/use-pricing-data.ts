@@ -53,13 +53,30 @@ export function usePricingData(enabled = true) {
       const vendor = model.vendor_id
         ? vendorMap.get(model.vendor_id)
         : undefined
+      let effectiveGroupRatio = data.group_ratio
+      if (data.group_model_ratio) {
+        let overridden: Record<string, number> | null = null
+        for (const [group, modelRatios] of Object.entries(
+          data.group_model_ratio
+        )) {
+          if (model.model_name in modelRatios) {
+            if (!overridden) {
+              overridden = { ...data.group_ratio }
+            }
+            overridden[group] = modelRatios[model.model_name]
+          }
+        }
+        if (overridden) {
+          effectiveGroupRatio = overridden
+        }
+      }
       return {
         ...model,
         key: model.model_name,
         vendor_name: vendor?.name,
         vendor_icon: vendor?.icon,
         vendor_description: vendor?.description,
-        group_ratio: data.group_ratio,
+        group_ratio: effectiveGroupRatio,
       }
     })
   }, [data])

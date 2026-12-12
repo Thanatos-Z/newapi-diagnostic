@@ -56,11 +56,54 @@ func GetPricing(c *gin.Context) {
 		}
 	}
 
+	var userGroupModelRatios map[string]map[string]float64
+	var userModelRatios map[string]float64
+	if userId := c.GetInt("id"); userId > 0 {
+		if setting, err := model.GetUserSetting(userId, false); err == nil {
+			userGroupModelRatios = setting.GroupModelRatios
+			userModelRatios = setting.ModelRatios
+		}
+	}
+
+	groupModelRatio := make(map[string]map[string]float64)
+	for _, item := range pricing {
+		targetGroups := item.EnableGroup
+		for _, g := range item.EnableGroup {
+			if g == "all" {
+				targetGroups = make([]string, 0, len(groupRatio))
+				for group := range groupRatio {
+					targetGroups = append(targetGroups, group)
+				}
+				break
+			}
+		}
+		for _, group := range targetGroups {
+			baseRatio, ok := groupRatio[group]
+			if !ok {
+				continue
+			}
+			effectiveRatio, source, _ := ratio_setting.ResolveEffectiveGroupRatio(
+				userGroupModelRatios,
+				userModelRatios,
+				userGroup,
+				group,
+				item.ModelName,
+			)
+			if (source == "user_group_model" || source == "user_model" || source == "group_model") && effectiveRatio != baseRatio {
+				if groupModelRatio[group] == nil {
+					groupModelRatio[group] = make(map[string]float64)
+				}
+				groupModelRatio[group][item.ModelName] = effectiveRatio
+			}
+		}
+	}
+
 	c.JSON(200, gin.H{
 		"success":            true,
 		"data":               pricing,
 		"vendors":            model.GetVendors(),
 		"group_ratio":        groupRatio,
+		"group_model_ratio":  groupModelRatio,
 		"usable_group":       usableGroup,
 		"supported_endpoint": model.GetSupportedEndpointMap(),
 		"auto_groups":        service.GetUserAutoGroup(userGroup),
@@ -130,4 +173,70 @@ func ResetModelRatio(c *gin.Context) {
 		return
 	}
 	common.ApiSuccessT(c, "Model ratios reset", nil)
+}
+
+// GetGroupModels returns enabled models grouped by channel group (root only).
+func GetGroupModels(c *gin.Context) {
+	pricing := model.GetPricing()
+	groupModels := make(map[string][]string)
+	allModels := make([]string, 0, len(pricing))
+	seenAll := make(map[string]struct{}, len(pricing))
+	seenByGroup := make(map[string]map[string]struct{})
+
+	for _, item := range pricing {
+		if item.ModelName == "" {
+			continue
+		}
+		if _, ok := seenAll[item.ModelName]; !ok {
+			seenAll[item.ModelName] = struct{}{}
+			allModels = append(allModels, item.ModelName)
+		}
+		for _, group := range item.EnableGroup {
+			if group == "" {
+				continue
+			}
+			if seenByGroup[group] == nil {
+				seenByGroup[group] = make(map[string]struct{})
+			}
+			if _, ok := seenByGroup[group][item.ModelName]; !ok {
+				seenByGroup[group][item.ModelName] = struct{}{}
+				groupModels[group] = append(groupModels[group], item.ModelName)
+			}
+		}
+	}
+
+	type channelSummary struct {
+		Id       int      `json:"id"`
+		Name     string   `json:"name"`
+		Groups   []string `json:"groups"`
+		Tag      string   `json:"tag,omitempty"`
+		Priority int64    `json:"priority"`
+		Status   int      `json:"status"`
+	}
+	channelList := make([]channelSummary, 0)
+	if allChannels, err := model.GetAllChannels(0, 0, true, true); err == nil {
+		for _, ch := range allChannels {
+			if ch == nil {
+				continue
+			}
+			tag := ""
+			if ch.Tag != nil {
+				tag = *ch.Tag
+			}
+			channelList = append(channelList, channelSummary{
+				Id:       ch.Id,
+				Name:     ch.Name,
+				Groups:   ch.GetGroups(),
+				Tag:      tag,
+				Priority: ch.GetPriority(),
+				Status:   ch.Status,
+			})
+		}
+	}
+
+	common.ApiSuccess(c, gin.H{
+		"group_models": groupModels,
+		"all_models":   allModels,
+		"channels":     channelList,
+	})
 }

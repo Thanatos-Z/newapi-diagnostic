@@ -184,6 +184,171 @@ func GetChannel(
 	return &channel, err
 }
 
+// GetChannelWithPreferred is the DB-backed counterpart of
+// GetRandomSatisfiedChannelWithPreferred used when MemoryCacheEnabled is false.
+func GetChannelWithPreferred(
+	group string,
+	model string,
+	retry int,
+	filters []dto.ChannelFilter,
+	preferredIDs []int,
+	strict bool,
+	attemptedIDs ...int,
+) (*Channel, error) {
+	if retry < 0 {
+		retry = 0
+	}
+	if len(preferredIDs) == 0 {
+		return GetChannel(group, model, retry, filters)
+	}
+
+	var abilities []Ability
+	err := DB.Where(commonGroupCol+" = ? and model = ? and enabled = ?", group, model, true).Order("priority DESC, weight DESC").Find(&abilities).Error
+	if err != nil {
+		return nil, err
+	}
+	abilities = filterAbilitiesByConstraints(abilities, model, filters)
+	if normalized := ratio_setting.RoutingMatchModelName(model); len(abilities) == 0 && normalized != "" && normalized != model {
+		err = DB.Where(commonGroupCol+" = ? and model = ? and enabled = ?", group, normalized, true).Order("priority DESC, weight DESC").Find(&abilities).Error
+		if err != nil {
+			return nil, err
+		}
+		abilities = filterAbilitiesByConstraints(abilities, model, filters)
+	}
+	if len(abilities) == 0 {
+		return nil, nil
+	}
+
+	abilitySet := make(map[int]struct{}, len(abilities))
+	for _, a := range abilities {
+		abilitySet[a.ChannelId] = struct{}{}
+	}
+
+	orderedPreferred := make([]int, 0, len(preferredIDs))
+	preferredSet := make(map[int]struct{}, len(preferredIDs))
+	for _, id := range preferredIDs {
+		if _, ok := abilitySet[id]; !ok {
+			continue
+		}
+		if _, dup := preferredSet[id]; dup {
+			continue
+		}
+		preferredSet[id] = struct{}{}
+		orderedPreferred = append(orderedPreferred, id)
+	}
+
+	attemptedSet := make(map[int]struct{}, len(attemptedIDs))
+	for _, id := range attemptedIDs {
+		if id > 0 {
+			attemptedSet[id] = struct{}{}
+		}
+	}
+
+	if len(attemptedSet) > 0 {
+		for _, targetID := range orderedPreferred {
+			if _, tried := attemptedSet[targetID]; !tried {
+				var channel Channel
+				if err := DB.First(&channel, "id = ?", targetID).Error; err != nil {
+					return nil, err
+				}
+				return &channel, nil
+			}
+		}
+	} else if retry < len(orderedPreferred) {
+		var channel Channel
+		if err := DB.First(&channel, "id = ?", orderedPreferred[retry]).Error; err != nil {
+			return nil, err
+		}
+		return &channel, nil
+	}
+
+	if strict {
+		if len(orderedPreferred) == 0 {
+			return nil, nil
+		}
+		var channel Channel
+		if err := DB.First(&channel, "id = ?", orderedPreferred[retry%len(orderedPreferred)]).Error; err != nil {
+			return nil, err
+		}
+		return &channel, nil
+	}
+
+	fallbackAbilities := make([]Ability, 0, len(abilities))
+	for _, a := range abilities {
+		if _, used := preferredSet[a.ChannelId]; !used {
+			fallbackAbilities = append(fallbackAbilities, a)
+		}
+	}
+	if len(fallbackAbilities) == 0 {
+		if len(orderedPreferred) == 0 {
+			return nil, nil
+		}
+		var channel Channel
+		if err := DB.First(&channel, "id = ?", orderedPreferred[retry%len(orderedPreferred)]).Error; err != nil {
+			return nil, err
+		}
+		return &channel, nil
+	}
+
+	triedPreferredCount := len(orderedPreferred)
+	if len(attemptedSet) > 0 {
+		seenPreferred := make(map[int]struct{}, len(preferredIDs))
+		triedPreferredCount = 0
+		for _, id := range preferredIDs {
+			if _, dup := seenPreferred[id]; dup {
+				continue
+			}
+			seenPreferred[id] = struct{}{}
+			if _, tried := attemptedSet[id]; tried {
+				triedPreferredCount++
+			}
+		}
+	}
+
+	fallbackRetry := max(retry-triedPreferredCount, 0)
+	priorities := make([]int64, 0)
+	seen := make(map[int64]bool)
+	for _, ability := range fallbackAbilities {
+		priority := int64(0)
+		if ability.Priority != nil {
+			priority = *ability.Priority
+		}
+		if !seen[priority] {
+			seen[priority] = true
+			priorities = append(priorities, priority)
+		}
+	}
+	sort.Slice(priorities, func(i, j int) bool { return priorities[i] > priorities[j] })
+	if fallbackRetry >= len(priorities) {
+		fallbackRetry = len(priorities) - 1
+	}
+	targetPriority := priorities[fallbackRetry]
+	fallbackAbilities = lo.Filter(fallbackAbilities, func(ability Ability, _ int) bool {
+		return ability.Priority == nil && targetPriority == 0 || ability.Priority != nil && *ability.Priority == targetPriority
+	})
+	if len(fallbackAbilities) == 0 {
+		return nil, nil
+	}
+	weightSum := uint(0)
+	for _, ability := range fallbackAbilities {
+		weightSum += ability.Weight + 10
+	}
+	weight := common.GetRandomInt(int(weightSum))
+	chosenID := fallbackAbilities[0].ChannelId
+	for _, ability := range fallbackAbilities {
+		weight -= int(ability.Weight) + 10
+		if weight <= 0 {
+			chosenID = ability.ChannelId
+			break
+		}
+	}
+	var channel Channel
+	if err := DB.First(&channel, "id = ?", chosenID).Error; err != nil {
+		return nil, err
+	}
+	return &channel, nil
+}
+
 // filterAbilitiesByConstraints applies the same ChannelSatisfiesFilters
 // predicate used by the memory-cache path. A failed channel lookup fails
 // closed when a task-plugin identity is required and fails open otherwise.

@@ -48,6 +48,14 @@
 - `outbound_to_scanner_end_ms` 是上游扫描结束；`outbound_to_stream_end_ms` 是网关流处理收尾计时。`downstream_first_write_ms`、`downstream_last_write_ms` 从出站起算，指网关写入器观测点，不是客户端首字或收到末字的时刻。定位送达问题仍需对照客户端或代理证据。
 - 先看 `state`、`stop_reason`、`failure`、流结束原因和下游写入/落盘状态，再比较文件；`completed` 不是客户端送达证明。`NEWAPI_DIAG_CHANNEL_ID` 可单独按渠道打印 `OUTBOUND_TIMING`；它不是开启文件采集的开关。
 
+## 自定义倍率与渠道优先级覆盖
+
+除出站 SSE 采集外，本分支还提供三项细粒度计费与路由覆盖能力（均仅限 Root 管理员配置，普通管理员和用户自助接口无法读取或修改）：
+
+- **分组 × 模型倍率覆盖**（`group_ratio_setting.group_model_ratio`）：在「系统设置 → 计费设置 → 分组设置 → 特殊倍率规则」中为单个分组配置指定模型或 `*` 通配符倍率；同层内精确模型名优先于通配符。
+- **用户 × 分组 × 模型倍率覆盖**（`users.setting.group_model_ratios`）：在「用户管理 → 操作 → 倍率与渠道覆盖」中按具体分组或全部分组（`*`）覆盖用户模型倍率，按 5 级优先级生效：`用户 × 分组 × 模型 > 用户 × * × 模型 > 分组 × 模型 > 分组对分组 > 分组基础倍率`（支持 `0` 倍率免费模型）。非 Root 及用户自助/登录接口会自动脱敏剥离该字段；已登录用户的最终生效倍率同步展示到 `/pricing`。
+- **用户 × 分组 × 模型渠道优先级覆盖**（`users.setting.channel_priorities`）：在同一弹窗的「渠道优先级」标签页中配置有序渠道 ID 列表，支持严格模式（仅使用列表内渠道，不回退其他渠道）与回退模式（列表渠道均不可用时回退同组其他渠道）。内存缓存与数据库查询两条选路路径行为一致，支持重试时跳过已尝试渠道、覆盖 `auto` 分组内对应具体分组的渠道亲和性，并拒绝将 `auto` 直接作为规则分组键。
+
 ## 本地运行与隔离验证
 
 当前验收范围（2026-12-12）：
@@ -101,8 +109,9 @@ git diff --stat v1.0.0-rc.52..v1.0.0-rc.53
    - 管理、权限与路由：`controller/outbound_capture.go`、`controller/relay.go`、`router/api-router.go`、`router/relay-router.go`。
    - 采集与流处理：`relay/common/outbound_capture.go`、`relay/common/outbound_events.go`、`relay/common/outbound_timing.go`、`relay/common/outbound_export.go`、`relay/common/outbound_tcp_linux.go`、`relay/common/outbound_tcp_other.go`、`relay/channel/api_request.go`、`relay/helper/common.go`、`relay/helper/stream_scanner.go`。
    - 上游连接与 TLS 密钥：`service/http_client.go`、`relay/common/outbound_keylog.go`。
-   - 构建与前端：`Dockerfile` 的 `tcpdump` 安装、`web/src/features/system-settings/operations/` 的 `outbound-capture-section.tsx` 和 `section-registry.tsx`、`web/src/i18n/locales/` 的对应译文。
-4. 合并后的第一步是重建镜像并记录新标签，例如：
+   - 自定义倍率与渠道优先级（后端）：`relaykit/dto/user_settings.go`、`setting/ratio_setting/group_ratio.go`、`setting/ratio_setting/matching_test.go`、`model/channel_cache.go`、`model/ability.go`、`service/channel_select.go`、`service/channel_select_auto_groups_test.go`、`service/quota.go`、`service/task_billing.go`、`relay/helper/price.go`、`controller/option.go`、`controller/pricing.go`、`controller/user.go`、`router/api-router.go`、`middleware/access_token_routes.go`。
+   - 构建与前端：`Dockerfile` 的 `tcpdump` 安装、`web/src/features/system-settings/operations/` 的 `outbound-capture-section.tsx` 和 `section-registry.tsx`、`web/src/features/system-settings/models/`（含 `group-model-ratio-editor.tsx` 与分组倍率表单/单测）、`web/src/features/users/`（含 `user-overrides-dialog.tsx`、`user-model-ratios-section.tsx`、`user-channel-priorities-section.tsx`、`__tests__/user-overrides.test.tsx`）、`web/src/features/pricing/`、`web/src/i18n/locales/` 的对应译文。
+4. 合并后的第一步是按 [编译容器使用说明](BUILD_CONTAINER.md) 在容器内验证后端/前端构建与单测，然后重建镜像并记录新标签，例如：
    ```sh
    docker build -t newapi-diagnostic:v1.0.0-rc.53 .
    ```

@@ -63,6 +63,7 @@ const defaultModelSettings: ModelSettings = {
   AutoGroups: '',
   MaxTokenAutoGroups: 5,
   DefaultUseAutoGroup: false,
+  'group_ratio_setting.group_model_ratio': '{}',
   'group_ratio_setting.group_special_usable_group': '{}',
   'model_deployment.ionet.api_key': '',
   'model_deployment.ionet.enabled': false,

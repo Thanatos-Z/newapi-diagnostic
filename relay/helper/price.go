@@ -47,16 +47,25 @@ func HandleGroupRatio(ctx *gin.Context, relayInfo *relaycommon.RelayInfo) hostty
 		relayInfo.UsingGroup = autoGroup.(string)
 	}
 
-	// check user group special ratio
-	userGroupRatio, ok := ratio_setting.GetGroupGroupRatio(relayInfo.UserGroup, relayInfo.UsingGroup)
-	if ok {
-		// user group special ratio
-		groupRatioInfo.GroupSpecialRatio = userGroupRatio
-		groupRatioInfo.GroupRatio = userGroupRatio
+	var modelCandidates []string
+	if relayInfo.OriginModelName != "" {
+		modelCandidates = append(modelCandidates, relayInfo.OriginModelName)
+	}
+	if billingModel := relayInfo.GetBillingModelName(); billingModel != "" && billingModel != relayInfo.OriginModelName {
+		modelCandidates = append(modelCandidates, billingModel)
+	}
+
+	resolvedRatio, _, isSpecial := ratio_setting.ResolveEffectiveGroupRatio(
+		relayInfo.UserSetting.GroupModelRatios,
+		relayInfo.UserSetting.ModelRatios,
+		relayInfo.UserGroup,
+		relayInfo.UsingGroup,
+		modelCandidates...,
+	)
+	groupRatioInfo.GroupRatio = resolvedRatio
+	if isSpecial {
+		groupRatioInfo.GroupSpecialRatio = resolvedRatio
 		groupRatioInfo.HasSpecialRatio = true
-	} else {
-		// normal group ratio
-		groupRatioInfo.GroupRatio = ratio_setting.GetGroupRatio(relayInfo.UsingGroup)
 	}
 
 	return groupRatioInfo

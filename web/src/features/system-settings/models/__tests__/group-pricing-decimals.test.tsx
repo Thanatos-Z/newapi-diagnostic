@@ -16,6 +16,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { fireEvent, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { useState } from 'react'
@@ -24,13 +25,21 @@ import { assert, expect, test } from 'vitest'
 import { GroupRatioVisualEditor } from '../group-ratio-visual-editor'
 
 function PricingFixture() {
+  const [queryClient] = useState(
+    () =>
+      new QueryClient({
+        defaultOptions: {
+          queries: { retry: false },
+        },
+      })
+  )
   const [settings, setSettings] = useState<Record<string, string>>({
     GroupRatio: '{"default":1}',
     TopupGroupRatio: '{}',
     UserUsableGroups: '{}',
   })
   return (
-    <>
+    <QueryClientProvider client={queryClient}>
       <GroupRatioVisualEditor
         section='pricing'
         onSectionChange={() => {}}
@@ -39,6 +48,7 @@ function PricingFixture() {
         topupGroupRatio={settings.TopupGroupRatio}
         userUsableGroups={settings.UserUsableGroups}
         groupGroupRatio='{}'
+        groupModelRatio='{}'
         autoGroups='[]'
         maxTokenAutoGroupsField={null}
         groupSpecialUsableGroup='{}'
@@ -47,7 +57,7 @@ function PricingFixture() {
         }
       />
       <output aria-label='Saved ratios'>{JSON.stringify(settings)}</output>
-    </>
+    </QueryClientProvider>
   )
 }
 
@@ -59,7 +69,11 @@ test.each([
   async (key, index) => {
     const user = userEvent.setup()
     render(<PricingFixture />)
-    const row = screen.getByDisplayValue('default').closest('tr')
+    const row = within(
+      screen.getByRole('table', { name: 'Pricing groups' })
+    )
+      .getByDisplayValue('default')
+      .closest('tr')
     assert(row)
     const input = within(row).getAllByRole('spinbutton')[
       index

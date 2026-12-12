@@ -83,6 +83,7 @@ import { toIntlLocale } from '@/i18n/languages'
 import { formatNumber } from '@/lib/format'
 
 import { safeJsonParse } from '../utils/json-parser'
+import { GroupModelRatioEditor } from './group-model-ratio-editor'
 import { GroupSpecialUsableRulesEditor } from './group-special-usable-editor'
 
 export type GroupSettingsSection =
@@ -99,6 +100,7 @@ type GroupRatioVisualEditorProps = {
   topupGroupRatio: string
   userUsableGroups: string
   groupGroupRatio: string
+  groupModelRatio?: string
   autoGroups: string
   maxTokenAutoGroupsField: ReactNode
   groupSpecialUsableGroup: string
@@ -274,6 +276,7 @@ export const GroupRatioVisualEditor = memo(function GroupRatioVisualEditor({
   topupGroupRatio,
   userUsableGroups,
   groupGroupRatio,
+  groupModelRatio = '',
   autoGroups,
   maxTokenAutoGroupsField,
   groupSpecialUsableGroup,
@@ -375,11 +378,18 @@ export const GroupRatioVisualEditor = memo(function GroupRatioVisualEditor({
         />
       </TabsContent>
       <TabsContent value='overrides' keepMounted>
-        <GroupOverrideRules
-          registry={registry}
-          groupGroupRatio={groupGroupRatio}
-          onChange={onChange}
-        />
+        <div className='flex flex-col gap-6'>
+          <GroupOverrideRules
+            registry={registry}
+            groupGroupRatio={groupGroupRatio}
+            onChange={onChange}
+          />
+          <GroupModelRatioEditor
+            groupOptions={registryNames}
+            value={groupModelRatio}
+            onChange={(value) => onChange('GroupModelRatio', value)}
+          />
+        </div>
       </TabsContent>
       <TabsContent value='visibility' keepMounted>
         <GroupSpecialUsableRulesEditor

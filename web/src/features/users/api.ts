@@ -104,6 +104,42 @@ export async function getUser(id: number): Promise<ApiResponse<User>> {
 }
 
 /**
+ * Update per-user group/model ratio overrides (root only)
+ */
+export async function updateUserModelRatios(
+  id: number,
+  groupModelRatios: Record<string, Record<string, number>>
+): Promise<ApiResponse<Record<string, Record<string, number>>>> {
+  const res = await api.put(`/api/user/${id}/model_ratios`, {
+    group_model_ratios: groupModelRatios,
+  })
+  return res.data
+}
+
+export type UserChannelPriorityRulePayload = {
+  channel_ids: number[]
+  strict?: boolean
+}
+
+/**
+ * Update per-user group/model channel priority rules (root only)
+ */
+export async function updateUserChannelPriorities(
+  id: number,
+  channelPriorities: Record<
+    string,
+    Record<string, UserChannelPriorityRulePayload>
+  >
+): Promise<
+  ApiResponse<Record<string, Record<string, UserChannelPriorityRulePayload>>>
+> {
+  const res = await api.put(`/api/user/${id}/channel_priorities`, {
+    channel_priorities: channelPriorities,
+  })
+  return res.data
+}
+
+/**
  * Create a new user. Creating an administrator requires an
  * `admin.user.create` proof.
  */

@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"strconv"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
@@ -12,7 +13,9 @@ import (
 	"github.com/QuantumNous/new-api/logger"
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/pkg/jsplugin"
+	relaykitdto "github.com/QuantumNous/new-api/relaykit/dto"
 	"github.com/QuantumNous/new-api/relaykit/types"
+	"github.com/QuantumNous/new-api/setting/ratio_setting"
 	"github.com/gin-gonic/gin"
 )
 
@@ -119,6 +122,38 @@ func (p *RetryParam) ResetRetryNextTry() {
 func CacheGetRandomSatisfiedChannel(param *RetryParam) (*model.Channel, string, error) {
 	filters := GetChannelConstraints(param.Ctx).Filters
 	affinityRetryOffset := param.Ctx.GetInt(ginKeyChannelAffinityRetryOffset)
+	userSetting, _ := common.GetContextKeyType[relaykitdto.UserSetting](param.Ctx, constant.ContextKeyUserSetting)
+	var attemptedIDs []int
+	if used := param.Ctx.GetStringSlice("use_channel"); len(used) > 0 {
+		attemptedIDs = make([]int, 0, len(used))
+		for _, raw := range used {
+			if id, err := strconv.Atoi(raw); err == nil && id > 0 {
+				attemptedIDs = append(attemptedIDs, id)
+			}
+		}
+	}
+
+	selectChannelForGroup := func(group string, priorityRetry int) (*model.Channel, error) {
+		if len(userSetting.ChannelPriorities) > 0 {
+			if rule, ok := ratio_setting.ResolveUserChannelPriority(
+				userSetting.ChannelPriorities,
+				group,
+				param.ModelName,
+				ratio_setting.RoutingMatchModelName(param.ModelName),
+			); ok {
+				return model.GetRandomSatisfiedChannelWithPreferred(
+					group,
+					param.ModelName,
+					priorityRetry,
+					filters,
+					rule.ChannelIDs,
+					rule.Strict,
+					attemptedIDs...,
+				)
+			}
+		}
+		return model.GetRandomSatisfiedChannel(group, param.ModelName, priorityRetry, filters)
+	}
 
 	if param.TokenGroup == "auto" {
 		userGroup := common.GetContextKeyString(param.Ctx, constant.ContextKeyUserGroup)
@@ -152,12 +187,7 @@ func CacheGetRandomSatisfiedChannel(param *RetryParam) (*model.Channel, string, 
 			priorityRetry := max(groupRetry-affinityRetryOffset, 0)
 			logger.LogDebug(param.Ctx, "Auto selecting group: %s, priorityRetry: %d", autoGroup, priorityRetry)
 
-			candidate, groupErr := model.GetRandomSatisfiedChannel(
-				autoGroup,
-				param.ModelName,
-				priorityRetry,
-				filters,
-			)
+			candidate, groupErr := selectChannelForGroup(autoGroup, priorityRetry)
 			if groupErr != nil {
 				lookupErr = groupErr
 			}
@@ -202,11 +232,9 @@ func CacheGetRandomSatisfiedChannel(param *RetryParam) (*model.Channel, string, 
 		return nil, param.TokenGroup, lookupErr
 	}
 
-	channel, err := model.GetRandomSatisfiedChannel(
+	channel, err := selectChannelForGroup(
 		param.TokenGroup,
-		param.ModelName,
 		max(param.GetRetry()-affinityRetryOffset, 0),
-		filters,
 	)
 	if err != nil {
 		return nil, param.TokenGroup, err
@@ -330,7 +358,18 @@ func SelectChannelForRequest(c *gin.Context, modelName string, retry *RetryParam
 	usingGroup := retry.TokenGroup
 	var channel *model.Channel
 	var selectGroup string
-	if retry.GetRetry() == 0 {
+	userSetting, _ := common.GetContextKeyType[relaykitdto.UserSetting](c, constant.ContextKeyUserSetting)
+	routingModel := ratio_setting.RoutingMatchModelName(modelName)
+	hasUserChannelPriority := false
+	if usingGroup != "auto" && len(userSetting.ChannelPriorities) > 0 {
+		_, hasUserChannelPriority = ratio_setting.ResolveUserChannelPriority(
+			userSetting.ChannelPriorities,
+			usingGroup,
+			modelName,
+			routingModel,
+		)
+	}
+	if retry.GetRetry() == 0 && !hasUserChannelPriority {
 		if preferredChannelID, found := GetPreferredChannelByAffinity(c, modelName, usingGroup); found {
 			affinityUsable := false
 			preferred, err := model.CacheGetChannel(preferredChannelID)
@@ -342,6 +381,16 @@ func SelectChannelForRequest(c *gin.Context, modelName string, retry *RetryParam
 				if usingGroup == "auto" {
 					userGroup := common.GetContextKeyString(c, constant.ContextKeyUserGroup)
 					for _, g := range GetRequestAutoGroups(c, userGroup) {
+						if len(userSetting.ChannelPriorities) > 0 {
+							if _, hasRule := ratio_setting.ResolveUserChannelPriority(
+								userSetting.ChannelPriorities,
+								g,
+								modelName,
+								routingModel,
+							); hasRule {
+								continue
+							}
+						}
 						if model.IsChannelEnabledForGroupModel(g, modelName, preferred.Id) {
 							selectGroup = g
 							common.SetContextKey(c, constant.ContextKeyAutoGroup, g)

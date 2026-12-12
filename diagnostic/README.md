@@ -53,14 +53,15 @@
 除出站 SSE 采集外，本分支还提供三项细粒度计费与路由覆盖能力（均仅限 Root 管理员配置，普通管理员和用户自助接口无法读取或修改）：
 
 - **分组 × 模型倍率覆盖**（`group_ratio_setting.group_model_ratio`）：在「系统设置 → 计费设置 → 分组设置 → 特殊倍率规则」中为单个分组配置指定模型或 `*` 通配符倍率；同层内精确模型名优先于通配符。
-- **用户 × 分组 × 模型倍率覆盖**（`users.setting.group_model_ratios`）：在「用户管理 → 操作 → 倍率与渠道覆盖」中按具体分组或全部分组（`*`）覆盖用户模型倍率，按 5 级优先级生效：`用户 × 分组 × 模型 > 用户 × * × 模型 > 分组 × 模型 > 分组对分组 > 分组基础倍率`（支持 `0` 倍率免费模型）。非 Root 及用户自助/登录接口会自动脱敏剥离该字段；已登录用户的最终生效倍率同步展示到 `/pricing`。
-- **用户 × 分组 × 模型渠道优先级覆盖**（`users.setting.channel_priorities`）：在同一弹窗的「渠道优先级」标签页中配置有序渠道 ID 列表，支持严格模式（仅使用列表内渠道，不回退其他渠道）与回退模式（列表渠道均不可用时回退同组其他渠道）。内存缓存与数据库查询两条选路路径行为一致，支持重试时跳过已尝试渠道、覆盖 `auto` 分组内对应具体分组的渠道亲和性，并拒绝将 `auto` 直接作为规则分组键。
+- **用户 × 分组 × 模型倍率覆盖**（`users.setting.group_model_ratios`，兼容旧字段 `users.setting.model_ratios`）：通过 Root 专用接口 `PUT /api/user/:id/model_ratios` 配置，入口在「用户管理 → 操作 → **专属倍率与渠道** → **专属模型倍率**」标签页。按具体分组或全部分组（`*`）覆盖用户模型倍率，按 5 级优先级生效：`用户 × 分组 × 模型 > 用户 × * × 模型 > 分组 × 模型 > 分组对分组 > 分组基础倍率`（计费支持 `0` 倍率免费模型）。非 Root 及用户自助/登录接口会自动脱敏剥离该字段；已登录用户的最终生效倍率同步展示到 `/pricing`（注：上游模型详情页 `model-details.tsx` 对 `0` 倍率仍显示为 `1x`，未改动上游展示逻辑）。
+- **用户 × 分组 × 模型渠道优先级覆盖**（`users.setting.channel_priorities`）：通过 Root 专用接口 `PUT /api/user/:id/channel_priorities` 配置（可选模型/渠道列表由 Root 专用接口 `GET /api/option/group_models` 提供），入口在同一弹窗的「**专属渠道优先级**」标签页。支持有序渠道 ID 列表、严格模式（仅使用列表内渠道，不回退其他渠道）与回退模式（列表渠道均不可用时回退同组其他渠道）。内存缓存与数据库查询两条选路路径行为一致，支持重试时跳过已尝试渠道、覆盖 `auto` 分组内对应具体分组的渠道亲和性，并拒绝将 `auto` 直接作为规则分组键。
 
 ## 本地运行与隔离验证
 
-当前验收范围（2026-12-12）：
+当前验收范围（2026-12-13）：
 
-- **当前版本（`newapi-diagnostic:v1.0.0-rc.52`）**：已在本地容器重新编译并切换运行，首页返回 200；已实测同协议 `/v1/messages` 与跨协议 `/v1/chat/completions` → `/v1/messages` 流式请求，核对入站/出站请求头（含鉴权头）、请求体、上下游 SSE 及可读 `.capture.jsonl` 导出。PCAP 解密尚未在当前版本复验。
+- **当前运行镜像（`newapi-diagnostic:v1.0.0-rc.52-ratio`，保留旧备份 `newapi-diagnostic:v1.0.0-rc.52`）**：已在本地容器重新编译并切换运行（`127.0.0.1:13001`，`/api/status` 返回 200）；已实测用户专属模型倍率（多用户/多模型隔离）与用户专属渠道优先级（数据库直查模式按序选路），并通过编译容器 1:1 全量后端/前端 CI（含新增回归单测）。
+- **SSE 采集验收（`newapi-diagnostic:v1.0.0-rc.52`，2026-12-12）**：已实测同协议 `/v1/messages` 与跨协议 `/v1/chat/completions` → `/v1/messages` 流式请求，核对入站/出站请求头（含鉴权头）、请求体、上下游 SSE 及可读 `.capture.jsonl` 导出。PCAP 解密尚未在当前版本复验。
 - **历史功能验收**：时间线页面、TLS 密钥、可读 JSONL 和四段归档在先前本地构建上核对过；旧镜像标签已在清理时删除，当前版本未逐项复验。
 
 以下四段归档验收来自历史构建：
@@ -110,7 +111,7 @@ git diff --stat v1.0.0-rc.52..v1.0.0-rc.53
    - 采集与流处理：`relay/common/outbound_capture.go`、`relay/common/outbound_events.go`、`relay/common/outbound_timing.go`、`relay/common/outbound_export.go`、`relay/common/outbound_tcp_linux.go`、`relay/common/outbound_tcp_other.go`、`relay/channel/api_request.go`、`relay/helper/common.go`、`relay/helper/stream_scanner.go`。
    - 上游连接与 TLS 密钥：`service/http_client.go`、`relay/common/outbound_keylog.go`。
    - 自定义倍率与渠道优先级（后端）：`relaykit/dto/user_settings.go`、`setting/ratio_setting/group_ratio.go`、`setting/ratio_setting/matching_test.go`、`model/channel_cache.go`、`model/ability.go`、`service/channel_select.go`、`service/channel_select_auto_groups_test.go`、`service/quota.go`、`service/task_billing.go`、`relay/helper/price.go`、`controller/option.go`、`controller/pricing.go`、`controller/user.go`、`router/api-router.go`、`middleware/access_token_routes.go`。
-   - 构建与前端：`Dockerfile` 的 `tcpdump` 安装、`web/src/features/system-settings/operations/` 的 `outbound-capture-section.tsx` 和 `section-registry.tsx`、`web/src/features/system-settings/models/`（含 `group-model-ratio-editor.tsx` 与分组倍率表单/单测）、`web/src/features/users/`（含 `user-overrides-dialog.tsx`、`user-model-ratios-section.tsx`、`user-channel-priorities-section.tsx`、`__tests__/user-overrides.test.tsx`）、`web/src/features/pricing/`、`web/src/i18n/locales/` 的对应译文。
+   - 构建与前端：`Dockerfile` 的 `tcpdump` 安装、`web/src/features/system-settings/types.ts`、`web/src/features/system-settings/operations/`（`outbound-capture-section.tsx`、`section-registry.tsx`）、`web/src/features/system-settings/billing/`（`index.tsx`、`section-registry.tsx`）、`web/src/features/system-settings/models/`（含 `group-model-ratio-editor.tsx` 与分组倍率表单/单测）、`web/src/features/users/`（含 `api.ts`、`types.ts`、`index.tsx`、`components/data-table-row-actions.tsx`、`components/dialogs/user-overrides-dialog.tsx`、`components/user-model-ratios-section.tsx`、`components/user-channel-priorities-section.tsx`、`components/__tests__/user-overrides.test.tsx`）、`web/src/features/pricing/`、`web/src/i18n/locales/` 的对应译文。
 4. 合并后的第一步是按 [编译容器使用说明](BUILD_CONTAINER.md) 在容器内验证后端/前端构建与单测，然后重建镜像并记录新标签，例如：
    ```sh
    docker build -t newapi-diagnostic:v1.0.0-rc.53 .

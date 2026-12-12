@@ -32,7 +32,7 @@ orb start
 
 ### 1. 后端编译 + 静态检查（Go）
 
-同时验证独立子模块 `relaykit/` 和主模块后端包：
+同时验证 4 个 Go 模块（主模块 + `relaykit/`、`tokenkit/`、`pluginkit/`），与 `.github/workflows/ci.yml` 对齐：
 
 ```bash
 docker run --rm \
@@ -44,9 +44,11 @@ docker run --rm \
   golang:1.26.10-alpine \
   sh -c '
     set -e
-    (cd /build/relaykit && go build ./...)
-    go build ./setting/ratio_setting/... ./relay/helper/... ./service/... ./controller/... ./router/...
-    go vet ./setting/ratio_setting/... ./relay/helper/... ./service/... ./controller/... ./router/...
+    (cd /build/relaykit && go vet ./... && go build ./...)
+    (cd /build/tokenkit && go vet ./... && go build ./...)
+    (cd /build/pluginkit && go vet ./... && go build ./...)
+    go vet ./model/... ./middleware/... ./setting/ratio_setting/... ./relay/helper/... ./service/... ./controller/... ./router/...
+    go build ./model/... ./middleware/... ./setting/ratio_setting/... ./relay/helper/... ./service/... ./controller/... ./router/...
   '
 ```
 
